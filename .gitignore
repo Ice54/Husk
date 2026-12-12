@@ -6,7 +6,7 @@ bin/
 obj/
 
 # Downloaded by build.bat
-lib/
+/lib/
 
 # Next.js / Electron migration target
 **/node_modules/

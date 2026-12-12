@@ -92,11 +92,11 @@ To build the static UI and a portable Electron folder on Windows:
 npm run dist:portable
 ```
 
-The current slice connects to local settings migration/persistence, destination selection, fixed/removable drive listing, backup discovery, and read-only backup verification; the IPC bridge also has a safe local-path open method. **It does not yet scan games or back up/restore anything.** Use the root `build.bat` C# app for real backups until the Node services have feature parity and have passed end-to-end testing. The desktop target requires Node.js 22.12 or newer for development/build tooling. `npm test`, `npm run typecheck`, `npm run build`, and `npm run dist:portable` have passed; the Electron GUI itself has not yet been runtime-tested.
+The current slice connects to local settings migration/persistence, destination selection, fixed/removable drive listing, backup discovery, read-only backup verification, and cached game scanning (Steam, Epic manifests, known game folders, Minecraft/Prism/CurseForge, itch.io, and custom folders). **It does not yet back up or restore anything, and emulator/ROM/clip scanning and the general save-folder finder are still C#-only.** Use the root `build.bat` C# app for real backups until the Node services have feature parity and have passed end-to-end testing. The desktop target requires Node.js 22.12 or newer for development/build tooling. `npm test`, `npm run typecheck`, `npm run build`, and `npm run dist:portable` have passed, and the packaged app has been smoke-tested with the DevTools protocol against a real 59-game Steam library.
 
 ### Migration checklist
 
-1. Port and test game/launcher detection, save discovery, emulator and ROM discovery, clips, and cache invalidation.
+1. ~~Port game detection.~~ Steam (registry + library VDF + manifests), Epic manifests, well-known game folders, Minecraft/Prism/CurseForge/itch.io, Steam userdata saves, and custom folders are ported. Add the GOG/Ubisoft/EA registry scans, the general save-folder finder, emulators, ROMs, and clips next, plus cache invalidation checks.
 2. Port backup/restore manifests and legacy GameVault compatibility; keep copy operations cancellable, resumable, and low-priority.
 3. ~~Port the compressed integrity inventory and read-only verification, including legacy behavior.~~ Backup discovery and read-only verification are ported; the inventory is still written only by the C# app.
 4. Port multi-track clip playback, sidecar matching, trim/frame capture, and FFmpeg consent/download behavior.

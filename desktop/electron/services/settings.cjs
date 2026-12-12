@@ -2,7 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 
 function emptySettings() {
-  return { destination: '', lastBackup: '', gridKey: '', folders: { games: [], emulators: [], roms: [], clips: [] } };
+  return { destination: '', lastBackup: '', lastInfo: '', gridKey: '', folders: { games: [], emulators: [], roms: [], clips: [] } };
 }
 
 function parseLegacy(text) {
@@ -11,6 +11,7 @@ function parseLegacy(text) {
   for (const line of text.split(/\r?\n/)) {
     if (line.startsWith('dest=')) settings.destination = line.slice(5);
     else if (line.startsWith('lastbackup=')) settings.lastBackup = line.slice(11);
+    else if (line.startsWith('lastinfo=')) settings.lastInfo = line.slice(9);
     else if (line.startsWith('gridkey=')) settings.gridKey = line.slice(8);
     else {
       const at = line.indexOf('=');

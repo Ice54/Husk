@@ -9,6 +9,7 @@ test('parseLegacy maps old GameVault/Husk settings and de-duplicates folders', (
   const settings = parseLegacy([
     'dest=D:\\Backups',
     'lastbackup=2026-01-02 03:04',
+    'lastinfo=Backed up 2 items',
     'gridkey=sample-key',
     'custom=D:\\Games',
     'custom=D:\\Games',
@@ -18,6 +19,7 @@ test('parseLegacy maps old GameVault/Husk settings and de-duplicates folders', (
   ].join('\n'));
   assert.equal(settings.destination, 'D:\\Backups');
   assert.equal(settings.lastBackup, '2026-01-02 03:04');
+  assert.equal(settings.lastInfo, 'Backed up 2 items');
   assert.equal(settings.gridKey, 'sample-key');
   assert.deepEqual(settings.folders.games, ['D:\\Games']);
   assert.deepEqual(settings.folders.emulators, ['D:\\Emulators']);

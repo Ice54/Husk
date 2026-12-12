@@ -51,5 +51,7 @@ jobs:
         run: npm run typecheck
       - name: Build static Next.js app
         run: npm run build
+      - name: Package portable Electron app
+        run: npm run dist:portable
       - name: Audit production dependencies
         run: npm audit --omit=dev

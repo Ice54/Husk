@@ -4,12 +4,19 @@ const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
 const { createSettingsStore } = require('./services/settings.cjs');
 const { listDrives } = require('./services/drives.cjs');
 const { findBackups, verifyBackup } = require('./services/backup-service.cjs');
+const { scanGames, scoreDriveSignature } = require('./services/scanner.cjs');
+const { createScanCache } = require('./services/scan-cache.cjs');
 
 app.setName('Husk');
 app.setAppUserModelId('app.husk.desktop');
 
 let mainWindow;
 const settings = createSettingsStore(app.getPath('userData'), app.getPath('appData'));
+const scanCache = createScanCache(app.getPath('userData'));
+
+function sendEvent(message) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('husk:event', message);
+}
 
 function assertMainWindow(event) {
   if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Untrusted renderer');
@@ -47,11 +54,29 @@ function registerIpc() {
     return findBackups();
   });
 
+  ipcMain.handle('husk:games:scan', async (event, options) => {
+    assertMainWindow(event);
+    const force = !!(options && options.force);
+    const saved = await settings.load();
+    const drives = (await listDrives()).filter((drive) => drive.ready).map((drive) => drive.root);
+    const signature = scoreDriveSignature(drives);
+    const fingerprint = JSON.stringify({ folders: saved.folders, destination: saved.destination, drives: signature });
+    if (!force) {
+      const cached = await scanCache.load(fingerprint);
+      if (cached) return { games: cached.games, notes: cached.notes, watchPaths: cached.watchPaths, steamRoot: cached.steamRoot, cached: true, scannedAt: cached.savedUtc };
+    }
+    sendEvent({ event: 'scan-progress', stage: 'Scanning Steam, Epic, known game folders, and Minecraft launchers…' });
+    const result = await scanGames({ drives, customFolders: saved.folders.games });
+    const savedCache = await scanCache.save(fingerprint, signature, result);
+    sendEvent({ event: 'scan-progress', stage: `Found ${result.games.length} game(s).`, done: true });
+    return { ...result, cached: false, scannedAt: savedCache.savedUtc };
+  });
+
   ipcMain.handle('husk:backups:verify', async (event, directory) => {
     assertMainWindow(event);
     if (typeof directory !== 'string' || directory.length > 32760) throw new TypeError('Invalid backup path');
     return verifyBackup(directory, (progress) => {
-      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('husk:event', { event: 'verification-progress', directory, ...progress });
+      sendEvent({ event: 'verification-progress', directory, ...progress });
     });
   });
 

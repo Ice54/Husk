@@ -28,6 +28,6 @@ This produces a versioned, timestamped folder under `desktop/release/`; an insta
 
 ## Migration status
 
-The first vertical slices connect the React UI to local settings, drive listing, destination selection, backup discovery, read-only verification, and opening a local path. Game/ROM/emulator/clip scanning, backup, restore, progress/pause/cancel, and full settings parity are not migrated yet. Use the existing root `build.bat` and C# app for those operations until each Node service passes the migration checks in the root README.
+The ported vertical slices cover local settings, drive listing, destination selection, backup discovery, read-only verification, and cached game scanning. The scanner reads the Steam registry and library VDF files, Epic manifests, well-known game folders on each drive, Minecraft/Prism/CurseForge launchers, itch.io, and custom folders, and attaches Steam userdata save folders. The general save-folder finder, GOG/Ubisoft/EA registry entries, emulators, ROMs, clips, backup, restore, pause/cancel, and progress for long operations are not migrated yet. Use the existing root `build.bat` and C# app for those operations until each Node service passes the migration checks in the root README.
 
-`tests/` covers settings migration and backup discovery/verification against disposable temp folders. Run them with `npm test`.
+`tests/` covers settings migration, backup discovery/verification, the game scanner, and the scan cache against disposable temp folders. Run them with `npm test`.

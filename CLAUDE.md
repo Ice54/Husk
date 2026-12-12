@@ -22,7 +22,7 @@ Husk is a Windows game backup/restore tool. The current feature-complete build i
 - Backup layout: `Husk\PC Games|Emulators|ROMs|Clips\...` each with manifest.json + _about.txt + compressed size inventory on new backups.
 
 ## Status / next
-1. The Next/Electron app is a migration preview: local settings, folder choice, drive listing, backup discovery, and read-only verification work. It does not scan games or perform backups/restores yet.
+1. The Next/Electron app is a migration preview: local settings, folder choice, drive listing, backup discovery, read-only verification, and cached game scanning (Steam/Epic/known folders/Minecraft/itch/custom) work. It does not back up or restore yet; GOG/Ubisoft/EA registry scans, the general save finder, emulators, ROMs, and clips remain C#-only.
 2. Port scanners and cached results into isolated Node services; keep progress/events and the renderer IPC typed and validated.
 3. Port backup/restore manifests, pause/resume/cancel, compressed integrity verification, and GameVault compatibility. Test on disposable data and compare outputs with the C# build.
 4. Port multi-track clip playback/editor and settings/API-key behavior. Test real capture files and FFmpeg download/decline/failure paths.

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AppSidebar, type AppPage } from '@/components/app-sidebar';
 import { BackupList } from '@/components/backup-list';
 import { DriveCard } from '@/components/drive-card';
+import { GameList } from '@/components/game-list';
 import { huskApi } from '@/lib/husk-api';
 
 type Page = AppPage;
@@ -30,6 +31,13 @@ export default function Home() {
   const [verification, setVerification] = useState<Record<string, HuskVerifyResult>>({});
   const [verifying, setVerifying] = useState(false);
   const [verifyProgress, setVerifyProgress] = useState('');
+  const [games, setGames] = useState<HuskGame[]>([]);
+  const [scanNotes, setScanNotes] = useState<string[]>([]);
+  const [scanStage, setScanStage] = useState('');
+  const [scanCached, setScanCached] = useState(false);
+  const [scannedAt, setScannedAt] = useState(0);
+  const [scanning, setScanning] = useState(false);
+  const [gamesLoaded, setGamesLoaded] = useState(false);
   const destination = settings?.destination || '';
   const selectedDrive = useMemo(() => drives.find((drive) => drive.root.toUpperCase() === destination.toUpperCase()), [drives, destination]);
 
@@ -52,6 +60,8 @@ export default function Home() {
       const missing = Number(event.missing || 0);
       const mismatched = Number(event.mismatched || 0);
       setVerifyProgress(`Checked ${checked} files · ${missing} missing · ${mismatched} size mismatches`);
+    } else if (event.event === 'scan-progress') {
+      setScanStage(String(event.stage || ''));
     }
   }), []);
 
@@ -61,6 +71,26 @@ export default function Home() {
       .then((found) => { setBackups(found); setBackupsLoaded(true); setMessage(`Found ${found.length} backup item(s).`); })
       .catch((error: unknown) => setMessage(error instanceof Error ? error.message : 'Backup search failed.'));
   }, [page, backupsLoaded]);
+
+  useEffect(() => {
+    if (page !== 'library' || gamesLoaded) return;
+    runScan(false);
+  }, [page, gamesLoaded]);
+
+  async function runScan(force: boolean) {
+    setScanning(true);
+    setScanStage(force ? 'Rescanning launchers and game folders…' : 'Reading cached scan results…');
+    try {
+      const result = await huskApi.scanGames(force);
+      setGames(result.games);
+      setScanNotes(result.notes);
+      setScanCached(result.cached);
+      setScannedAt(result.scannedAt);
+      setGamesLoaded(true);
+      setMessage(result.cached ? `Loaded ${result.games.length} game(s) from the local scan cache.` : `Scanned ${result.games.length} game(s).`);
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Game scan failed.'); }
+    finally { setScanning(false); setScanStage(''); }
+  }
 
   async function rescanBackups() {
     setBusy(true);
@@ -151,6 +181,14 @@ export default function Home() {
         <section className="section-head lower"><div><h2>Library summary</h2><p>These scanner services are still being ported from the C# app.</p></div></section>
         <div className="summary-grid">{['PC games', 'Emulators', 'ROMs', 'Clips'].map((label) => <div key={label} className="summary card"><span>{label}</span><strong>—</strong><small>Migration pending</small></div>)}</div>
         <div className="notice"><strong>Migration status</strong><span>The existing C# build remains the feature-complete Husk app. This Next.js/Electron target currently connects to local settings, folder selection, and drive discovery only.</span></div>
+      </> : page === 'library' ? <>
+        <header className="page-header"><div><div className="eyebrow">INSTALLED GAMES</div><h1>Library</h1><p>Steam, Epic, known game folders, Minecraft launchers, itch.io, and custom folders.</p></div><button className="button primary" onClick={() => runScan(true)} disabled={scanning}>Rescan</button></header>
+        {scanStage && <div className="progress-line">{scanStage}</div>}
+        <section className="section-head"><div><h2>{games.length} game{games.length === 1 ? '' : 's'}</h2><p>{scanCached ? 'Cached result' : 'Fresh scan'}{scannedAt ? ` · ${new Date(scannedAt).toLocaleString()}` : ''} · Save matching outside launcher folders, emulators, ROMs, and clips are still C#-only.</p></div></section>
+        <GameList games={games} formatBytes={formatBytes} onOpen={(folder) => {
+          huskApi.openPath(folder).then((error) => { if (error) setMessage(String(error)); }).catch((reason: unknown) => setMessage(reason instanceof Error ? reason.message : 'Could not open the folder.'));
+        }} />
+        {scanNotes.length > 0 && <div className="notice"><strong>Scan notes</strong>{scanNotes.slice(0, 6).map((note) => <span key={note}>{note}</span>)}</div>}
       </> : page === 'restore' ? <>
         <header className="page-header"><div><div className="eyebrow">READ-ONLY CHECK</div><h1>Restore</h1><p>Backups found on connected drives. Restore itself is not ported yet; verification is.</p></div></header>
         <section className="section-head"><div><h2>Backup items</h2><p>New backups carry a compressed size inventory; legacy backups get basic checks.</p></div><div className="button-row">
