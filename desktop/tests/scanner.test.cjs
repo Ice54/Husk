@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { scanGames, parseSteamManifest, parseVdfLibraries, scoreDriveSignature } = require('../electron/services/scanner.cjs');
+const { scanGames, parseSteamManifest, parseVdfLibraries, parseRegistryTree, attachSaveFolders, scoreDriveSignature } = require('../electron/services/scanner.cjs');
 
 async function makeRoot(t, prefix) {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
@@ -18,6 +18,8 @@ async function makePaths(t) {
     roaming: path.join(base, 'Roaming'),
     local: path.join(base, 'Local'),
     documents: path.join(base, 'Documents'),
+    profile: path.join(base, 'Profile'),
+    publicDocuments: path.join(base, 'Public', 'Documents'),
   };
   await Promise.all(Object.values(paths).map((directory) => fs.mkdir(directory, { recursive: true })));
   return { base, paths };
@@ -54,7 +56,7 @@ test('scanGames finds Steam, Epic, well-known folders, and skips tooling', async
   await fs.mkdir(path.join(drive, 'Games', 'Indie Game'), { recursive: true });
   await fs.mkdir(path.join(drive, 'XboxGames', 'Xbox Game'), { recursive: true });
 
-  const result = await scanGames({ drives: [drive], paths, steamRoot, customFolders: [] });
+  const result = await scanGames({ drives: [drive], paths, steamRoot, registry: false, customFolders: [] });
   const byName = Object.fromEntries(result.games.map((game) => [game.name, game]));
   assert.ok(byName['Team Fortress 2']);
   assert.equal(byName['Team Fortress 2'].provider, 'Steam');
@@ -80,7 +82,7 @@ test('scanGames skips Epic DLC manifests', async (t) => {
   await fs.mkdir(manifests, { recursive: true });
   await fs.writeFile(path.join(manifests, 'dlc.item'), JSON.stringify({ DisplayName: 'Base Game DLC', AppName: 'DlcApp', MainGameAppName: 'BaseApp', InstallLocation: game }));
   await fs.writeFile(path.join(manifests, 'base.item'), JSON.stringify({ DisplayName: 'Base Game', AppName: 'BaseApp', InstallLocation: game }));
-  const result = await scanGames({ drives: [base + '\\Drive'], paths, steamRoot: null, customFolders: [] });
+  const result = await scanGames({ drives: [base + '\\Drive'], paths, steamRoot: null, registry: false, customFolders: [] });
   assert.deepEqual(result.games.map((item) => item.name), ['Base Game']);
 });
 
@@ -105,12 +107,13 @@ test('scanGames finds Minecraft launchers, itch.io, and custom folders', async (
   const custom = path.join(base, 'Portable Game');
   await fs.mkdir(custom, { recursive: true });
 
-  const result = await scanGames({ drives: [drive], paths, steamRoot: null, customFolders: [custom] });
+  const result = await scanGames({ drives: [drive], paths, steamRoot: null, registry: false, customFolders: [custom] });
   const byName = Object.fromEntries(result.games.map((game) => [game.name, game]));
   assert.equal(byName['Minecraft Java Edition'].provider, 'Minecraft');
-  assert.equal(byName['Minecraft Java Edition'].saves.length, 1);
+  assert.equal(byName['Minecraft Java Edition'].saves[0].source, 'Worlds');
+  assert.ok(byName['Minecraft Java Edition'].saves.some((save) => save.source === 'Save folder'));
   assert.equal(byName['Minecraft - My Pack'].provider, 'Prism');
-  assert.deepEqual(byName['Minecraft - My Pack'].saves.map((save) => save.source), ['Minecraft worlds']);
+  assert.equal(byName['Minecraft - My Pack'].saves[0].source, 'Minecraft worlds');
   assert.equal(byName['Minecraft - PackTwo'].provider, 'CurseForge');
   assert.equal(byName['Itch Game'].provider, 'itch.io');
   assert.equal(byName['Portable Game'].provider, 'Custom');
@@ -120,8 +123,47 @@ test('scanGames de-duplicates the same install path across sources', async (t) =
   const { base, paths } = await makePaths(t);
   const shared = path.join(base, 'Drive', 'Games', 'Shared Game');
   await fs.mkdir(shared, { recursive: true });
-  const result = await scanGames({ drives: [path.join(base, 'Drive')], paths, steamRoot: null, customFolders: [shared] });
+  const result = await scanGames({ drives: [path.join(base, 'Drive')], paths, steamRoot: null, registry: false, customFolders: [shared] });
   assert.equal(result.games.filter((game) => game.name === 'Shared Game').length, 1);
+});
+
+test('attachSaveFolders matches exact and similar save folders without nesting duplicates', async (t) => {
+  const { base, paths } = await makePaths(t);
+  const exact = path.join(paths.documents, 'My Games', 'Hollow Knight');
+  const similar = path.join(paths.roaming, 'Hollow Knight Silksong');
+  await fs.mkdir(exact, { recursive: true });
+  await fs.mkdir(path.join(exact, 'nested'), { recursive: true });
+  await fs.mkdir(similar, { recursive: true });
+
+  const games = [
+    { name: 'Hollow Knight', installFolder: 'Hollow Knight', saves: [] },
+    { name: 'Hollow Knight: Silksong', installFolder: 'Silksong', saves: [{ folder: similar, source: 'Minecraft worlds', selected: true }] },
+  ];
+  await attachSaveFolders(games, paths);
+
+  assert.deepEqual(games[0].saves.map((save) => save.source), ['Save folder', 'Possible match (similar name)']);
+  assert.equal(games[0].saves[0].selected, true);
+  assert.equal(games[0].saves[0].folder, exact);
+  assert.equal(games[0].saves.filter((save) => save.folder.includes('nested')).length, 0);
+  assert.equal(games[1].saves.filter((save) => save.folder === similar).length, 1);
+});
+
+test('parseRegistryTree reads GOG-style keys and values', () => {
+  const output = [
+    'HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\GOG.com\\Games\\1207660813',
+    '    gameName    REG_SZ    The Witcher 3',
+    '    path    REG_SZ    D:\\GOG Games\\The Witcher 3',
+    '    dependsOn    REG_SZ    1207660812',
+    '',
+    'HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\GOG.com\\Games\\1207660812',
+    '    gameName    REG_SZ    The Witcher 3 - DLC',
+    '    path    REG_SZ    D:\\GOG Games\\The Witcher 3',
+  ].join('\r\n');
+  const rows = parseRegistryTree(output);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].values.gameName, 'The Witcher 3');
+  assert.equal(rows[0].values.path, 'D:\\GOG Games\\The Witcher 3');
+  assert.equal(rows[0].values.dependsOn, '1207660812');
 });
 
 test('scoreDriveSignature is stable across drive order', () => {

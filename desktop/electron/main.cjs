@@ -4,7 +4,7 @@ const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
 const { createSettingsStore } = require('./services/settings.cjs');
 const { listDrives } = require('./services/drives.cjs');
 const { findBackups, verifyBackup } = require('./services/backup-service.cjs');
-const { scanGames, scoreDriveSignature } = require('./services/scanner.cjs');
+const { scanGames, scoreDriveSignature, scanVersion } = require('./services/scanner.cjs');
 const { createScanCache } = require('./services/scan-cache.cjs');
 
 app.setName('Husk');
@@ -60,7 +60,7 @@ function registerIpc() {
     const saved = await settings.load();
     const drives = (await listDrives()).filter((drive) => drive.ready).map((drive) => drive.root);
     const signature = scoreDriveSignature(drives);
-    const fingerprint = JSON.stringify({ folders: saved.folders, destination: saved.destination, drives: signature });
+    const fingerprint = JSON.stringify({ scanner: scanVersion, folders: saved.folders, destination: saved.destination, drives: signature });
     if (!force) {
       const cached = await scanCache.load(fingerprint);
       if (cached) return { games: cached.games, notes: cached.notes, watchPaths: cached.watchPaths, steamRoot: cached.steamRoot, cached: true, scannedAt: cached.savedUtc };

@@ -4,6 +4,7 @@ const { execFile } = require('node:child_process');
 
 // Provider order copied from backend/Core.cs so the Library keeps the same grouping.
 const providerOrder = ['Steam', 'Epic', 'GOG', 'Ubisoft', 'EA', 'Xbox', 'Rockstar', 'Amazon', 'Prism', 'Minecraft', 'CurseForge', 'itch.io', 'Other', 'Custom'];
+const scanVersion = 2;
 
 // Folder under a drive root -> launcher label.
 const gameRoots = [
@@ -81,6 +82,29 @@ function parseVdfLibraries(text) {
   let match;
   while ((match = pattern.exec(text)) !== null) libraries.push(unescapeSteamPath(match[1]));
   return libraries;
+}
+
+// Normalized name used by the C# SaveFinder: lowercase letters/digits, minus a leading "the".
+function normalizeName(value) {
+  const clean = String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return clean.startsWith('the') && clean.length > 6 ? clean.slice(3) : clean;
+}
+
+function parseRegistryTree(text) {
+  const rows = [];
+  let current = null;
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (/^HKEY_/i.test(trimmed)) { current = { key: trimmed, values: {} }; rows.push(current); continue; }
+    const match = /^\s+(\S.*?)\s{2,}REG_\w+\s{2,}(.*)$/.exec(line);
+    if (match && current) current.values[match[1].trim()] = match[2];
+  }
+  return rows;
+}
+
+function registryKeyName(key) {
+  return key.split('\\').filter(Boolean).pop() || '';
 }
 
 function queryRegistry(args) {
@@ -230,6 +254,32 @@ async function attachSteamUserdata(collector, game, steamRoot) {
   }
 }
 
+async function scanRegistryLaunchers(collector) {
+  if (process.platform !== 'win32') return;
+
+  const gog = parseRegistryTree(await queryRegistry(['query', 'HKLM\\SOFTWARE\\WOW6432Node\\GOG.com\\Games', '/s']));
+  for (const row of gog) {
+    if (!row.values.path) continue;
+    if (row.values.dependsOn) continue;
+    await collector.add({ provider: 'GOG', name: row.values.gameName || '', id: registryKeyName(row.key), installPath: row.values.path });
+  }
+
+  const ubisoft = parseRegistryTree(await queryRegistry(['query', 'HKLM\\SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs', '/s']));
+  for (const row of ubisoft) {
+    if (!row.values.InstallDir) continue;
+    await collector.add({ provider: 'Ubisoft', id: registryKeyName(row.key), installPath: row.values.InstallDir.replace(/\//g, '\\') });
+  }
+
+  for (const root of ['HKLM\\SOFTWARE\\WOW6432Node\\EA Games', 'HKLM\\SOFTWARE\\WOW6432Node\\Electronic Arts']) {
+    const rows = parseRegistryTree(await queryRegistry(['query', root, '/s']));
+    for (const row of rows) {
+      const installPath = row.values['Install Dir'] || row.values.InstallDir;
+      if (!installPath) continue;
+      await collector.add({ provider: 'EA', name: row.values.DisplayName || '', id: registryKeyName(row.key), installPath });
+    }
+  }
+}
+
 async function scanEpic(collector, programData) {
   const directory = path.join(programData, 'Epic', 'EpicGamesLauncher', 'Data', 'Manifests');
   if (!(await directoryExists(directory))) return;
@@ -356,12 +406,87 @@ async function scanCustomFolders(collector, customFolders) {
   }
 }
 
+const saveFinderSkip = new Set([
+  'microsoft', 'google', 'packages', 'temp', 'programs', 'steam', 'epicgameslauncher', 'nvidia', 'nvidia corporation',
+  'amd', 'intel', 'discord', 'mozilla', 'apple', 'apple computer', 'adobe', 'comms', 'connecteddevicesplatform',
+  'd3dscache', 'crashdumps', 'placeholdertilelogofolder', 'package cache', 'squirreltemp', 'pip', 'npm',
+  'epic', 'unrealengine', 'unrealenginelauncher', 'husk', 'gamevault', 'docker', 'jetbrains', 'slack', 'zoom',
+]);
+
+function isUnder(child, parent) {
+  const normalizedChild = path.resolve(child).toLowerCase();
+  const normalizedParent = path.resolve(parent).toLowerCase().replace(/[\\/]+$/, '');
+  return normalizedChild.startsWith(`${normalizedParent}${path.sep}`);
+}
+
+async function buildSaveIndex(paths) {
+  const roots = [
+    paths.documents,
+    path.join(paths.documents || '', 'My Games'),
+    path.join(paths.profile || '', 'Saved Games'),
+    paths.local,
+    path.join(paths.profile || '', 'AppData', 'LocalLow'),
+    paths.roaming,
+    paths.publicDocuments,
+    paths.programData,
+  ];
+  const index = [];
+  const done = new Set();
+  for (const root of roots) {
+    if (!root || !(await directoryExists(root))) continue;
+    const key = normalize(root);
+    if (done.has(key)) continue;
+    done.add(key);
+    for (const first of await listSubdirectories(root)) {
+      if (saveFinderSkip.has(first.name.toLowerCase())) continue;
+      const firstPath = path.join(root, first.name);
+      index.push({ norm: normalizeName(first.name), full: firstPath });
+      for (const second of await listSubdirectories(firstPath)) index.push({ norm: normalizeName(second.name), full: path.join(firstPath, second.name) });
+    }
+  }
+  return index;
+}
+
+async function attachSaveFolders(games, paths) {
+  const index = await buildSaveIndex(paths);
+  for (const game of games) {
+    const keys = [];
+    const nameKey = normalizeName(game.name);
+    const folderKey = normalizeName(game.installFolder);
+    if (nameKey.length >= 3) keys.push(nameKey);
+    if (folderKey.length >= 3 && folderKey !== nameKey) keys.push(folderKey);
+    if (keys.length === 0) continue;
+
+    const found = [];
+    for (const entry of index) {
+      if (entry.norm.length < 3) continue;
+      let kind = 0;
+      for (const key of keys) {
+        if (entry.norm === key) { kind = 1; break; }
+        if (key.length >= 6 && entry.norm.length >= 6 && (entry.norm.startsWith(key) || key.startsWith(entry.norm))) kind = 2;
+      }
+      if (kind === 0) continue;
+      found.push({ folder: entry.full, selected: kind === 1, source: kind === 1 ? 'Save folder' : 'Possible match (similar name)' });
+    }
+
+    found.sort((a, b) => Number(b.selected) - Number(a.selected) || a.folder.length - b.folder.length);
+    for (const save of found) {
+      const nested = game.saves.some((kept) => isUnder(save.folder, kept.folder) || normalize(save.folder) === normalize(kept.folder));
+      if (!nested) game.saves.push({ folder: save.folder, source: save.source, selected: save.selected });
+    }
+  }
+}
+
 function defaultPaths() {
+  const profile = process.env.USERPROFILE || '';
+  const publicRoot = process.env.PUBLIC || 'C:\\Users\\Public';
   const roaming = process.env.APPDATA || '';
   return {
+    profile,
     roaming,
     local: process.env.LOCALAPPDATA || '',
-    documents: path.join(process.env.USERPROFILE || '', 'Documents'),
+    documents: path.join(profile, 'Documents'),
+    publicDocuments: path.join(publicRoot, 'Documents'),
     programData: process.env.ProgramData || 'C:\\ProgramData',
   };
 }
@@ -374,9 +499,11 @@ async function scanGames(options = {}) {
 
   try { await scanSteamLibraries(collector, steamRoot, drives); } catch (error) { collector.note(`Steam scan problem: ${error.message}`); }
   try { await scanEpic(collector, paths.programData); } catch (error) { collector.note(`Epic scan problem: ${error.message}`); }
+  if (options.registry !== false) await scanRegistryLaunchers(collector);
   await scanWellKnownFolders(collector, drives);
   try { await scanMinecraftLaunchers(collector, drives, paths); } catch (error) { collector.note(`Launcher scan problem: ${error.message}`); }
   await scanCustomFolders(collector, options.customFolders || []);
+  if (options.saveFinder !== false) await attachSaveFolders(collector.games, paths);
 
   collector.games.sort((a, b) => providerRank(a.provider) - providerRank(b.provider)
     || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
@@ -388,4 +515,4 @@ function scoreDriveSignature(drives) {
   return drives.slice().sort().join('|').toLowerCase();
 }
 
-module.exports = { scanGames, parseSteamManifest, parseVdfLibraries, providerRank, gameRoots, ignoredFolders, scoreDriveSignature, defaultPaths };
+module.exports = { scanGames, scanVersion, parseSteamManifest, parseVdfLibraries, parseRegistryTree, normalizeName, attachSaveFolders, providerRank, gameRoots, ignoredFolders, scoreDriveSignature, defaultPaths };
