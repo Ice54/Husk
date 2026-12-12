@@ -15,8 +15,17 @@ jobs:
       - name: Compile
         shell: cmd
         run: build.bat
+      - name: Zip portable build
+        shell: pwsh
+        run: Compress-Archive -Path dist\* -DestinationPath Husk-portable.zip -CompressionLevel Optimal
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+      - name: Build installer
+        shell: pwsh
+        run: iscc "/DAppVersion=$($env:GITHUB_REF_NAME.TrimStart('v'))" installer\Husk.iss
       - name: Publish release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" Husk.exe --generate-notes --title "Husk $GITHUB_REF_NAME"
+        run: gh release create "$GITHUB_REF_NAME" dist/Husk-Setup.exe Husk-portable.zip --generate-notes --title "Husk $GITHUB_REF_NAME"

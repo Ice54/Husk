@@ -88,6 +88,12 @@ namespace Husk
             Defs.Add(new EmuDef("DOSBox", "Old DOS games", A("dosbox.exe", "dosbox-x.exe", "dosbox-staging.exe"), A(@"%LOCALAPPDATA%\DOSBox", @"%LOCALAPPDATA%\dosbox-staging", @"%APPDATA%\DOSBox"), cache));
         }
 
+        public static EmuDef FindDef(string name)
+        {
+            foreach (EmuDef d in Defs) if (string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase)) return d;
+            return null;
+        }
+
         public static string Expand(string p)
         {
             string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);

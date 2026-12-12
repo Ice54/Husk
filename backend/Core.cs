@@ -374,6 +374,8 @@ namespace Husk
     static class Settings
     {
         public static string Dest = "";
+        public static string LastBackup = "";   // "yyyy-MM-dd HH:mm" of the last finished backup
+        public static string LastInfo = "";
         public static string GridKey = "";   // optional SteamGridDB API key (better cover art for non-Steam games)
         public static List<string> Custom = new List<string>();
         public static List<string> RomFolders = new List<string>();
@@ -398,6 +400,8 @@ namespace Husk
                 {
                     if (line.StartsWith("dest=", StringComparison.Ordinal)) Dest = line.Substring(5);
                     else if (line.StartsWith("gridkey=", StringComparison.Ordinal)) GridKey = line.Substring(8);
+                    else if (line.StartsWith("lastbackup=", StringComparison.Ordinal)) LastBackup = line.Substring(11);
+                    else if (line.StartsWith("lastinfo=", StringComparison.Ordinal)) LastInfo = line.Substring(9);
                     else if (line.StartsWith("rom=", StringComparison.Ordinal)) AddUnique(RomFolders, line.Substring(4));
                     else if (line.StartsWith("emu=", StringComparison.Ordinal)) AddUnique(EmuFolders, line.Substring(4));
                     else if (line.StartsWith("clip=", StringComparison.Ordinal)) AddUnique(ClipFolders, line.Substring(5));
@@ -418,6 +422,8 @@ namespace Husk
                 List<string> lines = new List<string>();
                 lines.Add("dest=" + Dest);
                 lines.Add("gridkey=" + GridKey);
+                lines.Add("lastbackup=" + LastBackup);
+                lines.Add("lastinfo=" + LastInfo);
                 foreach (string r in RomFolders) lines.Add("rom=" + r);
                 foreach (string r in EmuFolders) lines.Add("emu=" + r);
                 foreach (string r in ClipFolders) lines.Add("clip=" + r);
@@ -435,6 +441,7 @@ namespace Husk
     {
         public List<GameEntry> Games = new List<GameEntry>();
         public List<string> Notes = new List<string>();
+        public List<string> WatchPaths = new List<string>();
         public string SteamRoot;
     }
 
@@ -551,6 +558,15 @@ namespace Husk
         {
             ScanResult res = new ScanResult();
             HashSet<string> seen = new HashSet<string>();
+            HashSet<string> watched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Action<string> addWatch = delegate(string path)
+            {
+                try
+                {
+                    if (!string.IsNullOrEmpty(path) && Directory.Exists(path) && watched.Add(U.NormPath(path))) res.WatchPaths.Add(path);
+                }
+                catch { }
+            };
             res.SteamRoot = GetSteamRoot();
             List<string> drives = GetScanDrives();
 
@@ -588,6 +604,7 @@ namespace Husk
             }
             foreach (string lib in libs)
             {
+                addWatch(lib);
                 if (Directory.Exists(lib)) ParseSteamLib(res, seen, lib);
             }
             if (res.SteamRoot != null) AttachSteamUserdata(res);
@@ -607,6 +624,7 @@ namespace Husk
                 {
                     string rootDir = Path.Combine(dr2, gr[0]);
                     if (!Directory.Exists(rootDir)) continue;
+                    addWatch(rootDir);
                     string[] subs;
                     try { subs = Directory.GetDirectories(rootDir); }
                     catch { continue; }
@@ -623,6 +641,9 @@ namespace Husk
                 }
             }
 
+            // Launcher manifests are small metadata folders and change when games are installed or removed.
+            addWatch(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"Epic\EpicGamesLauncher\Data\Manifests"));
+
             // ---------- Minecraft-style launchers (Prism, MultiMC, PolyMC, CurseForge, official, Bedrock), itch.io ----------
             try { LauncherScanner.Scan(res, seen, drives); } catch (Exception ex2) { res.Notes.Add("Launcher scan problem: " + ex2.Message); }
 
@@ -630,6 +651,8 @@ namespace Husk
             foreach (string cf in customFolders)
             {
                 if (!Directory.Exists(cf)) { res.Notes.Add("Custom folder not available: " + cf); continue; }
+                addWatch(cf);
+                try { DirectoryInfo parent = Directory.GetParent(cf); if (parent != null) addWatch(parent.FullName); } catch { }
                 GameEntry g3 = new GameEntry();
                 g3.Provider = "Custom";
                 g3.Name = Path.GetFileName(cf.TrimEnd('\\', '/'));

@@ -18,7 +18,7 @@ namespace Husk
             "  Emulators\\<Emulator>\\          program\\ = the emulator itself, data1\\... = its settings, saves, firmware, keys\r\n" +
             "  ROMs\\<Console>\\<Franchise>\\   your game files sorted by console and series (Mario, Zelda, Pokemon...), plus _catalog.txt\r\n" +
             "  Clips\\<Game>\\files\\           NVIDIA instant replays / ShadowPlay clips and screenshots\r\n\r\n" +
-            "Each sub-folder has _about.txt (what it is) and manifest.json (used by Husk's Restore page).\r\n" +
+            "Each sub-folder has _about.txt (what it is), manifest.json (used by Restore), and a compressed per-file size inventory for Verify.\r\n" +
             "To get everything back: open Husk > Restore. The emulators come back with their settings, so no re-setup is needed.\r\n";
 
         static void WriteText(string path, string text)
@@ -26,7 +26,7 @@ namespace Husk
             try { File.WriteAllText(path, text, new UTF8Encoding(false)); } catch { }
         }
 
-        static void WriteManifest(string root, Dictionary<string, object> man, string kind, string provider, string name, bool good)
+        void WriteManifest(string root, Dictionary<string, object> man, string kind, string provider, string name, bool good)
         {
             man["tool"] = "Husk";
             man["version"] = 2;
@@ -36,6 +36,20 @@ namespace Husk
             man["date"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
             man["machine"] = Environment.MachineName;
             man["complete"] = good;
+            int indexedFiles, partialFiles;
+            long indexedBytes;
+            bool indexComplete;
+            runner.StatusBase = "Indexing files for verification: " + name;
+            runner.Report("");
+            bool indexWritten = BackupIntegrity.Build(root, out indexedFiles, out indexedBytes, out partialFiles, out indexComplete);
+            if (!indexWritten) Log("  Could not write the verification inventory for " + name + ".");
+            else if (!indexComplete) Log("  Verification inventory is incomplete for " + name + ".");
+            man["integrityVersion"] = 1;
+            man["integrityFile"] = "_integrity.jsonl.gz";
+            man["integrityFileCount"] = indexedFiles;
+            man["integrityBytes"] = indexedBytes;
+            man["integrityPartialFiles"] = partialFiles;
+            man["integrityComplete"] = indexWritten && indexComplete;
             File.WriteAllText(Path.Combine(root, "manifest.json"), U.ToJson(man), new UTF8Encoding(false));
         }
 
@@ -127,16 +141,21 @@ namespace Husk
 
             bool cancelled = runner.Cancelled;
             Log("=== Backup " + (cancelled ? "cancelled" : "finished") + ": " + ok + " OK, " + bad + " with problems ===");
+            if (!cancelled && ok > 0)
+            {
+                Settings.LastBackup = DateTime.Now.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+                Settings.LastInfo = ok + " items";
+                Settings.Save();
+            }
             string msg = ok + " item(s) backed up" + (bad > 0 ? ", " + bad + " with problems (see log): " + string.Join(", ", problems.ToArray()) : "") +
                 ".\r\n\r\nLocation: " + vault + "\r\n\r\nOpen the backup folder?";
             UI(delegate
             {
                 if (cancelled) return;
-                if (MessageBox.Show(this, msg, "Backup complete", MessageBoxButtons.YesNo,
-                    bad > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information) == DialogResult.Yes)
+                Ask("Backup complete", msg, "Open folder", "Close", delegate(bool open)
                 {
-                    try { System.Diagnostics.Process.Start("explorer.exe", "\"" + vault + "\""); } catch { }
-                }
+                    if (open) OpenFolder(vault);
+                });
             });
         }
 
@@ -336,11 +355,26 @@ namespace Husk
             bool good = true;
             long size = 0;
             List<ClipFile> files = ClipScanner.LoadFiles(c);
+            HashSet<string> copied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int copiedCount = 0;
             foreach (ClipFile f in files)
             {
-                if (runner.Cancelled) return false;
-                string rel = U.IsUnder(f.Path, c.Folder) ? f.Path.Substring(c.Folder.TrimEnd('\\').Length).TrimStart('\\') : f.Name;
-                if (!runner.CopyFile(f.Path, Path.Combine(filesDir, rel))) good = false; else size += f.Size;
+                List<string> sources = new List<string>();
+                sources.Add(f.Path);
+                sources.AddRange(f.AudioTracks);
+                foreach (string source in sources)
+                {
+                    if (runner.Cancelled) return false;
+                    if (!copied.Add(U.NormPath(source))) continue;
+                    string leaf = Path.GetFileName(source);
+                    string rel = U.IsUnder(source, c.Folder) ? source.Substring(c.Folder.TrimEnd('\\').Length).TrimStart('\\') : leaf;
+                    if (!runner.CopyFile(source, Path.Combine(filesDir, rel))) good = false;
+                    else
+                    {
+                        try { size += new FileInfo(source).Length; } catch { }
+                        copiedCount++;
+                    }
+                }
             }
             Dictionary<string, object> man = new Dictionary<string, object>();
             List<object> saves = new List<object>();
@@ -353,7 +387,7 @@ namespace Husk
             man["saves"] = saves;
             WriteManifest(root, man, "clips", "Clips", c.Name, good);
             WriteText(Path.Combine(root, "_about.txt"),
-                "Instant replays / clips and screenshots for " + c.Name + " (" + files.Count + " files).\r\nOriginal folder: " + c.Folder + "\r\n");
+                "Instant replays / clips and screenshots for " + c.Name + " (" + copiedCount + " files, including separate audio tracks).\r\nOriginal folder: " + c.Folder + "\r\n");
             Log(good ? "  OK" : "  Finished with problems");
             return good;
         }
@@ -412,8 +446,7 @@ namespace Husk
             if (safety) msg.Append("\r\n\r\nExisting saves that were replaced were copied to Documents\\Husk Restore Safety first.");
             UI(delegate
             {
-                if (!cancelled) MessageBox.Show(this, msg.ToString(), "Restore complete", MessageBoxButtons.OK,
-                    bad > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+                if (!cancelled) Tell("Restore complete", msg.ToString());
             });
         }
 

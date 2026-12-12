@@ -1,8 +1,12 @@
 # Build output
 *.exe
 *.pdb
+dist/
 bin/
 obj/
+
+# Downloaded by build.bat
+lib/
 
 # Editor / OS
 .vs/

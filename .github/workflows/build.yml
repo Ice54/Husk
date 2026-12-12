@@ -11,10 +11,22 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Compile with the built-in C# compiler
+      - name: Compile
         shell: cmd
         run: build.bat
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+      - name: Build installer
+        shell: cmd
+        run: installer\build-installer.bat
       - uses: actions/upload-artifact@v4
         with:
-          name: Husk
-          path: Husk.exe
+          name: Husk-Setup
+          path: dist/Husk-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Husk-portable
+          path: |
+            dist/
+            !dist/Husk-Setup.exe

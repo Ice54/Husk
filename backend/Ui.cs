@@ -10,16 +10,16 @@ namespace Husk
     static class Theme
     {
         public static float Scale = 1f;
-        public static Color Bg = Color.FromArgb(15, 17, 23);
-        public static Color Panel = Color.FromArgb(22, 25, 33);
-        public static Color Panel2 = Color.FromArgb(31, 35, 46);
-        public static Color Border = Color.FromArgb(48, 53, 69);
-        public static Color Text = Color.FromArgb(230, 233, 240);
-        public static Color Muted = Color.FromArgb(137, 144, 163);
-        public static Color Accent = Color.FromArgb(99, 102, 241);
-        public static Color AccentHover = Color.FromArgb(129, 140, 248);
-        public static Color Good = Color.FromArgb(52, 211, 153);
-        public static Color Bad = Color.FromArgb(248, 113, 113);
+        public static Color Bg = Color.FromArgb(20, 19, 18);
+        public static Color Panel = Color.FromArgb(29, 28, 26);
+        public static Color Panel2 = Color.FromArgb(40, 38, 35);
+        public static Color Border = Color.FromArgb(58, 55, 50);
+        public static Color Text = Color.FromArgb(236, 231, 223);
+        public static Color Muted = Color.FromArgb(154, 148, 138);
+        public static Color Accent = Color.FromArgb(224, 164, 88);
+        public static Color AccentHover = Color.FromArgb(238, 186, 118);
+        public static Color Good = Color.FromArgb(143, 191, 127);
+        public static Color Bad = Color.FromArgb(229, 115, 106);
         public static Font Base, Bold, Small, Big, Title;
 
         public static int S(int v) { return (int)Math.Round(v * Scale); }
