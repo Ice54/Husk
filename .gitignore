@@ -8,6 +8,13 @@ obj/
 # Downloaded by build.bat
 lib/
 
+# Next.js / Electron migration target
+**/node_modules/
+desktop/.next/
+desktop/out/
+desktop/release/
+desktop/*.tsbuildinfo
+
 # Editor / OS
 .vs/
 .vscode/

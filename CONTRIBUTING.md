@@ -19,6 +19,16 @@ The C# side compiles with the csc.exe that ships with Windows, which means **C# 
 
 The build embeds all three frontend files separately. For live editing, copy them to `dist\ui\index.html`, `dist\ui\ui.css`, and `dist\ui\ui.js`; each existing file overrides its embedded counterpart. F12 opens WebView developer tools.
 
+## Next.js/Electron migration target (`desktop/`)
+
+The Node rewrite is developed in parallel; it is not the default build yet.
+
+- `desktop/src/` is React/Next.js only. Never import `node:fs`, `node:path`, Electron, or other native modules there; use the typed methods on `window.husk`.
+- `desktop/electron/main.cjs` owns windows, dialogs, filesystem access, and IPC validation. `desktop/electron/services/` holds pure Node services (settings, drives, backup discovery/verification, and future scanning/backup code).
+- Adding a UI capability is a three-step change: declare the method in `desktop/src/types/husk.d.ts`, implement and validate the handler in `desktop/electron/main.cjs`, and expose it in `desktop/electron/preload.cjs`. Keep context isolation on, `nodeIntegration` off, and `sandbox` on.
+- Run `npm test`, `npm run typecheck`, `npm run build`, and `npm audit` in `desktop/` before sending a change. Service tests must use disposable temp folders, never real game or backup data.
+- Restore and backup must stay compatible with the C# manifest format and legacy `GameVault` folders. Compare Node and C# output on the same disposable data before marking anything as ported.
+
 ## Building
 
 Run `build.bat` (and `installer\build-installer.bat` for the installer). CI runs the same scripts, so a green build there means it compiles.

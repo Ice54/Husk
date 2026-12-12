@@ -1,6 +1,6 @@
 # Husk - project notes
 
-All-in-one game/save backup tool for Windows. C# 5 backend + an HTML interface shown in a WebView2 window. Built by `build.bat` (Windows' own csc.exe; WebView2 DLLs are downloaded into `lib\` once). Installer: Inno Setup script in `installer\`. Formerly named GameVault (renamed Dec 2026 because the name collides with several GitHub projects); legacy `GameVault` backup folders, manifests and the `%AppData%\GameVault` folder are still handled.
+Husk is a Windows game backup/restore tool. The current feature-complete build is the legacy C# 5 + WebView2 app (`backend/` + `frontend/`), built by root `build.bat`; it remains the fallback until the Node app reaches parity. The new target is `desktop/`: React/Next.js static frontend in Electron, with Node in Electron main behind a preload IPC bridge. Formerly GameVault; legacy `GameVault` backups/manifests and `%AppData%\GameVault` settings are still handled.
 
 ## Hard constraints
 - C# 5 only: no `$""`, `?.`, `nameof`, `out var`, auto-property initializers, expression-bodied members. Lambdas, async/await, LINQ are fine.
@@ -15,12 +15,15 @@ All-in-one game/save backup tool for Windows. C# 5 backend + an HTML interface s
 - `backend/ScanCache.cs`: compressed local scanner cache at `%AppData%\Husk\scan-cache.json.gz`; settings changes invalidate it, drive changes and age over 24 hours trigger refreshes.
 - `backend/Integrity.cs`: creates compressed per-file path/size inventories and performs read-only verification. It deliberately does not hash contents.
 - Other C# files are grouped in `backend/`: launchers, emulators/ROMs, clips/player, art, backup/restore jobs, and legacy WinForms helpers.
-- `requests/FRONTEND_BACKEND.md`: frontend-to-backend API request queue; include a proposed JSON contract and acceptance criteria.
-- Backup layout: `Husk\PC Games|Emulators|ROMs|Clips\...` each with manifest.json + _about.txt.
+- `requests/FRONTEND_BACKEND.md`: request queue for UI work that needs a capability from either backend. Include the current behavior, requested contract, and acceptance criteria.
+- `desktop/src/`: Next.js/React renderer only. Never import Node `fs`, Electron, or native APIs here; call typed methods exposed by `desktop/electron/preload.cjs`.
+- `desktop/electron/main.cjs`: Electron main process. It owns filesystem access and validates IPC. `desktop/electron/services/` contains local Node services; extend the narrow IPC contract rather than exposing `ipcRenderer` or Node to React.
+- Run the migration target with `cd desktop; npm ci; npm run dev`. Build/check with `npm run typecheck`, `npm run build`, and `npm audit`. Root `build.bat` remains the C# fallback until feature parity and end-to-end backup/restore tests pass.
+- Backup layout: `Husk\PC Games|Emulators|ROMs|Clips\...` each with manifest.json + _about.txt + compressed size inventory on new backups.
 
 ## Status / next
-1. The WebView2 interface is new and has only been previewed with mock data; run it on Windows and fix what the real bridge reveals (WebView2 loader location, art URLs, dialogs).
-2. Installer (`installer/Husk.iss`) is untested: needs a real Inno Setup run (also the WebView2 runtime download step).
-3. Replace native MessageBox confirmations with in-page dialogs; add Restore progress per item; Library "Select" menu per launcher.
-4. Transfer to a slow NAS is slow: pause/resume + restartable copy exist; idea: bundle small files.
-5. Code signing for the exe/installer (SmartScreen warns on unsigned builds).
+1. The Next/Electron app is a migration preview: local settings, folder choice, drive listing, backup discovery, and read-only verification work. It does not scan games or perform backups/restores yet.
+2. Port scanners and cached results into isolated Node services; keep progress/events and the renderer IPC typed and validated.
+3. Port backup/restore manifests, pause/resume/cancel, compressed integrity verification, and GameVault compatibility. Test on disposable data and compare outputs with the C# build.
+4. Port multi-track clip playback/editor and settings/API-key behavior. Test real capture files and FFmpeg download/decline/failure paths.
+5. Only after parity: switch the default build/release to Electron, test the installer and portable package on clean Windows machines, then consider signing and NAS small-file bundling.

@@ -5,6 +5,8 @@ Husk backs up and restores a Windows PC gaming setup: installed games, save data
 Windows 10/11, 64-bit. Use `Husk-Setup.exe` from Releases or the portable build. Husk uses the Microsoft Edge WebView2 Runtime; the installer downloads it if it is missing.
 
 > **Project status:** early and still needs real-world testing of the current UI, installer, backup verification, and multi-track clip playback. Test with disposable data before trusting a backup.
+>
+> **Next-stack migration:** `desktop/` is the new Next.js/React + Electron/Node target. It is an initial vertical slice, not feature parity. The C# build at the repository root remains the usable app while scanning, backup/restore, verification, and clip features are ported and tested.
 
 ## What Husk does
 
@@ -42,8 +44,9 @@ Each backup item has a `manifest.json` used by Restore, an `_about.txt`, and the
 ## Repository map and ownership
 
 ```text
-frontend/       HTML, CSS, and JavaScript for the WebView interface
+frontend/       HTML, CSS, and JavaScript for the current C#/WebView app
 backend/        C# 5 app host, JSON bridge, scanning, backup/restore, integrity, clip player
+desktop/        Next.js/React + Electron/Node migration target; not feature-complete yet
 requests/       Frontend-to-backend API request queue
 installer/      Inno Setup installer
 .github/        Build and release workflows
@@ -51,7 +54,7 @@ build.bat       Windows build entry point
 lib/            WebView2 libraries downloaded by the build
 ```
 
-Frontend and backend changes are intentionally separated. The frontend sends JSON `{cmd: ...}` messages; the C# host returns `{evt: ...}` messages. Keep UI-only work in `frontend/`. If frontend work needs a backend command, event, or data field, add a request to [`requests/FRONTEND_BACKEND.md`](requests/FRONTEND_BACKEND.md) with the requested contract and acceptance criteria instead of editing C# as a workaround. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the C# 5 rules and live-edit instructions.
+The current C# app keeps `frontend/` and `backend/` separate and exchanges JSON `{cmd: ...}` / `{evt: ...}` messages. The new target in `desktop/` is separate again: `desktop/src/` is React/Next.js, and `desktop/electron/` is the local Node process behind a context-isolated preload IPC bridge. Keep UI-only work in the frontend. If a UI needs backend behavior, add a request to [`requests/FRONTEND_BACKEND.md`](requests/FRONTEND_BACKEND.md) with the proposed contract and acceptance criteria. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for current build and C# 5 notes.
 
 ## Build and test
 
@@ -69,9 +72,37 @@ To build the installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php
 installer\build-installer.bat
 ```
 
-CI runs the Windows build and installer scripts. A tag such as `v0.2.0` triggers the release workflow.
+CI builds the current Windows C# app/installer and separately installs, type-checks, and builds the Next/Electron migration target. A tag such as `v0.2.0` triggers the current C# release workflow; Electron releases stay disabled until feature parity is reached.
 
 **Checks run so far:** Windows C# build succeeds; `node --check frontend/ui.js` succeeds; a small integrity smoke test passed an unchanged file and detected a changed file size. The full app, installer, real backup/restore, large/NAS verification, and FFmpeg audio mixing still need hands-on testing.
+
+## Next-stack desktop preview (migration in progress)
+
+The new Windows desktop target lives in `desktop/`. It uses a statically exported Next.js App Router UI, React, and an Electron shell. Electron’s main process runs the local Node backend; the renderer has no direct Node access and uses a narrow preload bridge. The app remains local-first and does not upload game or save files.
+
+```powershell
+cd desktop
+npm ci
+npm run dev
+```
+
+To build the static UI and a portable Electron folder on Windows:
+
+```powershell
+npm run dist:portable
+```
+
+The current slice connects to local settings migration/persistence, destination selection, fixed/removable drive listing, backup discovery, and read-only backup verification; the IPC bridge also has a safe local-path open method. **It does not yet scan games or back up/restore anything.** Use the root `build.bat` C# app for real backups until the Node services have feature parity and have passed end-to-end testing. The desktop target requires Node.js 22.12 or newer for development/build tooling. `npm test`, `npm run typecheck`, `npm run build`, and `npm run dist:portable` have passed; the Electron GUI itself has not yet been runtime-tested.
+
+### Migration checklist
+
+1. Port and test game/launcher detection, save discovery, emulator and ROM discovery, clips, and cache invalidation.
+2. Port backup/restore manifests and legacy GameVault compatibility; keep copy operations cancellable, resumable, and low-priority.
+3. ~~Port the compressed integrity inventory and read-only verification, including legacy behavior.~~ Backup discovery and read-only verification are ported; the inventory is still written only by the C# app.
+4. Port multi-track clip playback, sidecar matching, trim/frame capture, and FFmpeg consent/download behavior.
+5. Add progress, pause/cancel, logging, settings, and safe IPC validation for every backend operation.
+6. Add migration tests and disposable-folder end-to-end tests, then compare output against the current C# app before switching the default build.
+7. Package a signed/tested Windows installer only after parity; keep the C# build as the fallback until then.
 
 ## Roadmap
 

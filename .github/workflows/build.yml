@@ -7,17 +7,17 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
+  legacy-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Compile
+      - name: Compile C# fallback
         shell: cmd
         run: build.bat
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup -y --no-progress
-      - name: Build installer
+      - name: Build C# installer
         shell: cmd
         run: installer\build-installer.bat
       - uses: actions/upload-artifact@v4
@@ -30,3 +30,26 @@ jobs:
           path: |
             dist/
             !dist/Husk-Setup.exe
+
+  next-desktop:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install Node dependencies
+        run: npm ci
+      - name: Test Node services
+        run: npm test
+      - name: Type-check Next.js app
+        run: npm run typecheck
+      - name: Build static Next.js app
+        run: npm run build
+      - name: Audit production dependencies
+        run: npm audit --omit=dev
