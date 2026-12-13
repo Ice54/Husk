@@ -1,10 +1,12 @@
 'use client';
 
-export type AppPage = 'home' | 'library' | 'restore' | 'activity' | 'settings';
+export type AppPage = 'home' | 'library' | 'clips' | 'backup' | 'restore' | 'activity' | 'settings';
 
 const links: { id: AppPage; label: string; icon: string }[] = [
   { id: 'home', label: 'Home', icon: '⌂' },
   { id: 'library', label: 'Library', icon: '▦' },
+  { id: 'clips', label: 'Clips', icon: '▷' },
+  { id: 'backup', label: 'Backup', icon: '⇪' },
   { id: 'restore', label: 'Restore', icon: '↶' },
   { id: 'activity', label: 'Activity', icon: '≋' },
   { id: 'settings', label: 'Settings', icon: '⚙' },

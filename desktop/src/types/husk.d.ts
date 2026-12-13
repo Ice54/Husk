@@ -41,6 +41,7 @@ declare global {
   interface HuskGameSave {
     folder: string;
     source: string;
+    selected?: boolean;
   }
 
   interface HuskGame {
@@ -57,13 +58,101 @@ declare global {
     saves: HuskGameSave[];
   }
 
+  interface HuskEmulatorComp {
+    label: string;
+    folder: string;
+    exclude: string[];
+    selected: boolean;
+    size: number;
+  }
+
+  interface HuskEmulator {
+    name: string;
+    systems: string;
+    exe: string;
+    programDir: string;
+    size: number;
+    comps: HuskEmulatorComp[];
+  }
+
+  interface HuskRomSystem {
+    id: string;
+    name: string;
+    libretro: string;
+  }
+
+  interface HuskRom {
+    path: string;
+    fileName: string;
+    title: string;
+    headerTitle: string;
+    artTitle: string;
+    franchise: string;
+    system: HuskRomSystem;
+    size: number;
+    parts: string[];
+    saves: string[];
+    totalSize: number;
+  }
+
+  interface HuskClipGroup {
+    name: string;
+    folder: string;
+    videos: number;
+    images: number;
+    size: number;
+    newest: string;
+    newestFile: string;
+  }
+
+  interface HuskClipFile {
+    path: string;
+    name: string;
+    date: string;
+    size: number;
+    isVideo: boolean;
+    audioTracks: string[];
+  }
+
+  type HuskArtRequest =
+    | { type: 'steam'; id: string }
+    | { type: 'search'; name: string }
+    | { type: 'libretro'; system: string; title: string }
+    | { type: 'icon'; file: string }
+    | { type: 'thumbnail'; file: string };
+
+  type HuskLibraryFolderKind = 'games' | 'emulators' | 'roms' | 'clips';
+
   interface HuskScanResult {
     games: HuskGame[];
+    emulators: HuskEmulator[];
+    roms: HuskRom[];
+    clips: HuskClipGroup[];
     notes: string[];
     watchPaths: string[];
     steamRoot: string;
     cached: boolean;
     scannedAt: number;
+  }
+
+  interface HuskBackupResult {
+    vault: string;
+    ok: number;
+    problems: string[];
+    cancelled: boolean;
+    copiedBytes: number;
+    copiedFiles: number;
+    skipped: number;
+  }
+
+  interface HuskBackupRequest {
+    games: HuskGame[];
+    emulators?: HuskEmulator[];
+    roms?: HuskRom[];
+    clips?: HuskClipGroup[];
+    includeGame: boolean;
+    includeSaves: boolean;
+    selectedSaves?: string[];
   }
 
   interface HuskSettings {
@@ -84,11 +173,20 @@ declare global {
       getState(): Promise<{ name: string; version: string; platform: string; settings: HuskSettings }>;
       listDrives(): Promise<HuskDrive[]>;
       findBackups(): Promise<HuskBackup[]>;
-      scanGames(force?: boolean): Promise<HuskScanResult>;
+      scanLibrary(force?: boolean): Promise<HuskScanResult>;
+      getArt(request: HuskArtRequest): Promise<string | null>;
+      getClipFiles(folder: string): Promise<HuskClipFile[]>;
+      measurePath(folder: string): Promise<number>;
+      chooseFolder(title?: string): Promise<string | null>;
+      addLibraryFolder(kind: HuskLibraryFolderKind, folder: string): Promise<HuskSettings['folders']>;
+      removeLibraryFolder(kind: HuskLibraryFolderKind, folder: string): Promise<HuskSettings['folders']>;
+      startBackup(payload: HuskBackupRequest): Promise<HuskBackupResult>;
+      cancelBackup(): Promise<boolean>;
       verifyBackup(directory: string): Promise<HuskVerifyResult>;
       chooseDestination(): Promise<string | null>;
       setDestination(value: string): Promise<string>;
       openPath(value: string): Promise<string>;
+      showPath(value: string): Promise<void>;
       onEvent(callback: (message: { event: string; [key: string]: unknown }) => void): () => void;
     };
   }

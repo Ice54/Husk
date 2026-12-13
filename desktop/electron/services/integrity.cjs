@@ -1,0 +1,68 @@
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { createWriteStream } = require('node:fs');
+const { createGzip } = require('node:zlib');
+const { once } = require('node:events');
+
+// Writes the same format as backend/Integrity.cs: one JSON line per file plus an end footer.
+async function buildIntegrityIndex(root, options = {}) {
+  const indexPath = path.join(root, options.filename || '_integrity.jsonl.gz');
+  const temp = `${indexPath}.tmp`;
+  const onProgress = options.onProgress || (() => {});
+  let count = 0;
+  let bytes = 0;
+  let partial = 0;
+  let complete = true;
+  let written = false;
+
+  const gzip = createGzip();
+  const output = createWriteStream(temp);
+  gzip.pipe(output);
+  const finished = once(output, 'close');
+
+  const write = (record) => {
+    if (!gzip.write(`${JSON.stringify(record)}\n`)) return once(gzip, 'drain');
+    return undefined;
+  };
+
+  try {
+    const stack = [root];
+    while (stack.length) {
+      const directory = stack.pop();
+      let entries;
+      try { entries = await fs.readdir(directory, { withFileTypes: true }); }
+      catch { complete = false; continue; }
+      for (const entry of entries) {
+        const full = path.join(directory, entry.name);
+        if (path.resolve(full) === path.resolve(indexPath) || path.resolve(full) === path.resolve(temp)) continue;
+        let stat;
+        try { stat = await fs.lstat(full); } catch { complete = false; continue; }
+        if (stat.isSymbolicLink()) { complete = false; continue; }
+        if (stat.isDirectory()) { stack.push(full); continue; }
+        if (!stat.isFile()) continue;
+        if (entry.name.toLowerCase().endsWith('.gvpart')) { partial++; complete = false; continue; }
+        const relative = path.relative(root, full).replace(/\//g, '\\');
+        await write({ type: 'file', path: relative, size: stat.size });
+        count++;
+        bytes += stat.size;
+        if (count % 500 === 0) onProgress({ indexed: count, bytes });
+      }
+    }
+
+    await write({ type: 'end', version: 1, count, bytes, partial, complete });
+    gzip.end();
+    await finished;
+    await fs.rm(indexPath, { force: true });
+    await fs.rename(temp, indexPath);
+    written = true;
+  } catch {
+    try { gzip.destroy(); } catch { }
+    try { output.destroy(); } catch { }
+    await fs.rm(temp, { force: true }).catch(() => { });
+    complete = false;
+  }
+
+  return { written, count, bytes, partial, complete };
+}
+
+module.exports = { buildIntegrityIndex };

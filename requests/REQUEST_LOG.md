@@ -1,0 +1,106 @@
+# Husk request log
+
+Every request the owner (Ice) makes is added here, in order, and stays here. Entries are never deleted or rewritten; only the **Status** and **Result** lines are updated as work progresses.
+
+How it is used:
+- **Roles.** Claude is the main **frontend developer** (`frontend/`, and the React renderer in `desktop/src/` when asked). Ice sometimes asks Claude for **backend** work too (`backend/`, `desktop/electron/`); those requests are logged the same way and tagged `backend`.
+- **Before starting any request**, add an entry at the bottom with the next number. Quote the request in Ice's own words, then add a one-line interpretation if it is ambiguous.
+- **When a frontend request needs a backend capability**, also open an `FE-###` item in `FRONTEND_BACKEND.md` and link it here. Do not edit the backend to work around it unless Ice asks for backend work.
+- **Status values:** Open, In progress, Done, Partly done, Blocked, Dropped (with a reason).
+- Keep secrets, tokens and private save paths out of this file.
+
+## Entry template
+
+```md
+### R-### — Short title
+- Date:
+- Area: frontend | backend | both | docs | build
+- Request (Ice's words):
+- Status: Open
+- Result / files changed:
+- Follow-ups:
+```
+
+---
+
+## Log
+
+### R-001 — Read CLAUDE.md, find a better name, make the code GitHub-ready
+- Date: 2026-12 (backfilled)
+- Area: both, docs, build
+- Request (Ice's words): "also find a better name and read claude md and make this code github ready" (uploaded GameVault zip)
+- Status: Done
+- Result / files changed: Renamed GameVault to **Husk** (GameVault was already used by several GitHub projects; legacy GameVault backup folders and settings are still read). Added README, LICENSE (MIT), `.gitignore`, issue/PR templates, CONTRIBUTING, CHANGELOG, CI build and release workflows. Name went through several rounds (Packrat, then Husk, chosen by Ice).
+- Follow-ups: none
+
+### R-002 — Get the project onto GitHub
+- Date: 2026-12 (backfilled)
+- Area: build
+- Request (Ice's words): "i linked you to git so do ur shit", then "how to upload to the git", then "step by step"
+- Status: Done
+- Result / files changed: Claude cannot push to Ice's account, so Ice ran the git commands locally (remote `Ice54/Husk`; an empty placeholder commit on GitHub was force-overwritten with `--force-with-lease`). Repo description and topics were supplied for the About box.
+- Follow-ups: none
+
+### R-003 — Replace the old UI with a much better one
+- Date: 2026-12 (backfilled)
+- Area: frontend
+- Request (Ice's words): "lets go ui the ui is shit ... so research and find better ui", then "lets go to a better frontend system for ui"
+- Status: Done
+- Result / files changed: The old WinForms interface was replaced by an HTML/CSS/JS interface in a WebView2 window (Home, Library, Restore, Activity, Settings, details dialog, progress dock). Dark warm palette with amber accent. Previewed with mock data in a headless browser.
+- Follow-ups: needs hands-on testing on real Windows machines
+
+### R-004 — Allow an installer; work directly in D:\Desktop\Husk
+- Date: 2026-12 (backfilled)
+- Area: build
+- Request (Ice's words): "we can break the nothing to install one and create an installer now ... you have folder access to the project folder so make the changes there D:\Desktop\Husk this is where the newest version is stored"
+- Status: Done
+- Result / files changed: `installer/Husk.iss` (Inno Setup, installs the WebView2 runtime when missing), `installer/build-installer.bat`, CI workflows, `build.bat` that downloads the WebView2 libraries.
+- Follow-ups: installer has not been run on a clean machine
+
+### R-005 — Show UI pictures and explain what changed
+- Date: 2026-12 (backfilled)
+- Area: docs
+- Request (Ice's words): "just do this and add it to the folder and then tell me what changed showing pics of the ui"
+- Status: Done
+- Result / files changed: Screenshots of every page (from mock data) and a written summary.
+- Follow-ups: none
+
+### R-006 — Fix lag / "Not Responding", and make the theme apply everywhere
+- Date: 2026-12 (backfilled)
+- Area: both
+- Request (Ice's words): "when opening it lags and goes to not responding while loading everything so make it like other things like nvidia app that does not hang or crash while it sees changes in the games ... secondly this theme and ui isnt on everything its just on the main page"
+- Status: Done (needs real-world confirmation)
+- Result / files changed: Drive reads, free-space checks, cover-art encoding and backup pre-checks moved off the UI thread; page updates coalesced; UI-stall watchdog logging to `husk.log`; page process auto-reload; dark title bar; in-page confirm/notice dialogs; clip player palette. Other work done outside this chat since then added the startup scan cache, game-folder watchers and low-priority serialized scans.
+- Follow-ups: Ice should confirm the hang is gone and say which screen still looked off if any
+
+### R-007 — Re-read the whole folder; confirm context; set up this log
+- Date: 2026-12-12
+- Area: docs
+- Request (Ice's words): "the code has changed a lot read the entire folder again and tell do you understand you will be the main front end dev but i will sometimes use you for backend so request have a text file where every request is added and stays so tell me if u get the context"
+- Status: Done
+- Result / files changed: Read the folder; created this file; added a "Working agreement" section to `CLAUDE.md`.
+- Follow-ups: none
+
+### R-008 — How to add Claude to OpenCode so it can see what is happening there
+- Date: 2026-12-12
+- Area: build / tooling
+- Request (Ice's words): "how to add you to open code like so you can see whats happening there"
+- Status: Done (Ice chose both: Claude inside OpenCode, and a shared log so each side sees the other's work; see R-009)
+- Result / files changed: Explained both readings: (a) use a Claude model inside OpenCode via `/connect` with an Anthropic API key; (b) this chat cannot watch OpenCode live, but can read the files OpenCode changes in the project folder, so OpenCode agents should log their work here.
+- Follow-ups: optionally add an `AGENTS.md` that points OpenCode at `CLAUDE.md` and this log
+
+### R-009 — Code with Claude and OpenCode together, each logging what it did
+- Date: 2026-12-12
+- Area: docs / process
+- Request (Ice's words): "i want to code using both so i want you to see what he did and write what you did so both know what happening"
+- Status: Done
+- Result / files changed: Created `requests/WORK_LOG.md` (shared, append-only log of what each agent did, with file "locks" for work in progress) and `AGENTS.md` (the rules OpenCode reads). Updated the working agreement in `CLAUDE.md`. Backfilled Claude's earlier work into the work log.
+- Follow-ups: Ice should paste the one-line OpenCode kickoff prompt from the chat reply; confirm which areas the OpenCode agent should own
+
+### R-010 — Complete the React and Node.js transfer (the `desktop/` app)
+- Date: 2026-12-13
+- Area: both (React renderer in `desktop/src/`, Node/Electron services in `desktop/electron/`)
+- Request (Ice's words): "ok so ill tell open code this after the limit resets in the meanwhile complete the react and nodejs transfer"
+- Status: In progress
+- Result / files changed: see W-006 in `WORK_LOG.md`
+- Follow-ups: Ice will give OpenCode the coordination prompt after its usage limit resets

@@ -1,0 +1,94 @@
+# Husk work log (shared by every agent)
+
+This is how the agents working on Husk (Claude in the chat app, OpenCode, anything else) know what the others did. It is **append-only**: add entries at the bottom, never delete or rewrite old ones. You may only edit the `Status` line of your own entry.
+
+Companion files: `REQUEST_LOG.md` (what the owner asked for) and `FRONTEND_BACKEND.md` (frontend needs from the backend).
+
+## Rules
+
+1. **Before you start:** read the last ~10 entries below. If an entry is `In progress` and lists files you were about to change, do not touch those files. Pick other work or ask the owner.
+2. **When you start a task** that touches more than a trivial amount: add an entry with Status `In progress` and the files you expect to change. That is your lock.
+3. **When you finish:** set the entry to `Done` (or `Blocked` / `Handoff`) and fill in what changed, what you did *not* verify, and anything the next agent must know.
+4. **Be honest about verification.** Say "compiled", "ran on Windows", "previewed with mock data" or "not run". The next agent relies on this.
+5. **Contract changes** (bridge commands or events between `frontend/` and `backend/`) must be written out in the entry with the JSON shape, and mirrored in `FRONTEND_BACKEND.md` if the other side has to act.
+6. Keep secrets, tokens and private paths out of this file.
+
+Default ownership (the owner can change this): Claude = `frontend/` and `desktop/src/`; the OpenCode agent = `backend/` and `desktop/electron/`. Touching the other side's area is allowed when the owner asks, but log it clearly.
+
+## Entry template
+
+```md
+### W-### — <agent> — Short title
+- When: YYYY-MM-DD HH:MM (local)
+- Agent: claude-chat | opencode | other
+- For request: R-### / FE-###
+- Status: In progress | Done | Blocked | Handoff
+- Files touched:
+- What changed:
+- Heads-up for the other agent:
+- Verified how / not verified:
+```
+
+---
+
+## Log
+
+### W-001 — claude-chat — Rename, GitHub setup, CI and docs (backfilled)
+- When: 2026-12 (earlier in the project; exact times not recorded)
+- Agent: claude-chat
+- For request: R-001, R-002
+- Status: Done
+- Files touched: README, LICENSE, CONTRIBUTING, CHANGELOG, `.gitignore`, `.github/*`, rename GameVault to Husk across the C# source
+- What changed: Project renamed to Husk with legacy GameVault backup folders and `%AppData%\GameVault` still recognised. GitHub templates and CI added.
+- Heads-up for the other agent: none
+- Verified how / not verified: compiled with Mono in a sandbox; CI run result was not seen by Claude
+
+### W-002 — claude-chat — HTML interface in a WebView2 window (backfilled)
+- When: 2026-12 (earlier in the project)
+- Agent: claude-chat
+- For request: R-003, R-004, R-005
+- Status: Done
+- Files touched: interface (now `frontend/index.html`, `ui.css`, `ui.js`), `backend/MainForm.cs` (rewritten as a thin JSON bridge), `build.bat`, `installer/*`, workflows
+- What changed: Old WinForms UI replaced by Home / Library / Restore / Activity / Settings pages, details dialog, progress dock. JSON bridge: page sends `{cmd}`, C# sends `{evt}`; covers served from `https://husk.app/art/...`.
+- Heads-up for the other agent: the bridge command list is in `HandleCmd()` in `backend/MainForm.cs`
+- Verified how / not verified: C# compiled with Mono; UI previewed in a headless browser with mock data; the real WebView2 window was run by the owner
+
+### W-003 — claude-chat — Responsiveness fixes and in-page dialogs (backfilled)
+- When: 2026-12 (after the first real run)
+- Agent: claude-chat
+- For request: R-006
+- Status: Done
+- Files touched: `backend/MainForm.cs`, `backend/Jobs.cs`, `backend/Ui.cs` (palette), interface files
+- What changed: Drive info, destination free-space checks, cover encoding and backup pre-checks moved off the UI thread; coalesced page updates; UI-stall watchdog that logs to `husk.log`; WebView2 page auto-reload; dark title bar; `confirm` event / `confirmResult` command replace Windows message boxes.
+- Heads-up for the other agent: do not put disk, network or drive calls on the UI thread; use a background thread and `Send(...)`
+- Verified how / not verified: compiled with Mono; behaviour on the owner's machine not confirmed
+
+### W-004 — unknown (not Claude) — Startup scan cache, integrity verify, folder watchers, scan queue, clip player rewrite, Electron/Next.js port
+- When: 2026-12 (between the owner's runs; seen by Claude on 2026-12-12)
+- Agent: other (the owner, OpenCode or another tool; author not recorded)
+- For request: not recorded
+- Status: Done (as found)
+- Files touched: `backend/ScanCache.cs`, `backend/Integrity.cs`, `backend/MainForm.cs`, `backend/Clips.cs`, `backend/ClipBrowser.cs`, `frontend/*`, `desktop/*`, `requests/FRONTEND_BACKEND.md`, folder reshuffle into `backend/`, `frontend/`, `desktop/`
+- What changed: Seen on reading the folder: scan results cached for instant startup, a `verify` command and Restore "Verify selected" button, scan generations to ignore stale results, an Electron + Next.js app under `desktop/` (docs say backup/restore are not ported yet, but its types already define `startBackup`/`cancelBackup`).
+- Heads-up for the other agent: Claude did not write or test these; if you are the author, please add your own entry describing them
+- Verified how / not verified: unknown
+
+### W-005 — claude-chat — Shared work log, AGENTS.md, request log
+- When: 2026-12-12
+- Agent: claude-chat
+- For request: R-007, R-008, R-009
+- Status: Done
+- Files touched: `requests/REQUEST_LOG.md`, `requests/WORK_LOG.md` (this file), `AGENTS.md`, `CLAUDE.md`
+- What changed: Added the request log, this work log and the rules agents follow.
+- Heads-up for the other agent: read `AGENTS.md` first, then the last entries here
+- Verified how / not verified: documentation only
+
+### W-006 — opencode — Full legacy Library port, art, emulator/ROM/clip scanners and multi-kind backup
+- When: 2026-12-13 19:12
+- Agent: opencode
+- For request: R-010
+- Status: Done (this slice)
+- Files touched: `desktop/electron/services/{emulators,roms,clips,art,backup,integrity,paths}.cjs`, `desktop/electron/services/{scanner,scan-cache}.cjs`, `desktop/electron/main.cjs`, `desktop/electron/preload.cjs`, `desktop/src/app/page.tsx`, `desktop/src/app/globals.css`, `desktop/src/components/{library-view,clips-view,cover-grid,details-modal,backup-picker,app-sidebar}.tsx`, `desktop/src/lib/{library,husk-api}.ts`, `desktop/src/types/husk.d.ts`, `desktop/tests/{library,library-backup,backup}.test.cjs`, `README.md`, `desktop/README.md`
+- What changed: Ported the classic Library to the React renderer: Games / Emulators / ROMs cover grid with provider, console and franchise grouping, search, select-all-shown/clear, rescan, add-folder, 168px covers with legacy aspect and check overlay, badge/initial placeholder, and a details modal with per-save/component checkboxes and "Add to backup". Clips were removed from the Library tabs and became a separate nav page (grouped clip cards, thumbnails, file-list modal, open/reveal, search, rescan, add folder). Node now scans emulators (definitions and AppData/Documents data dirs copied from `backend/Emulators.cs`), ROMs (system/extension/hint tables, cue/zip/iso handling, saves, franchises) and clips (NVIDIA, Game Bar, manual roots, sidecar audio). Cover art service ports the legacy HTTP lookup (Steam CDN + store search, SteamGridDB with `gridKey`, libretro boxart) and adds Electron file icons/video thumbnails, cached under `%AppData%\Husk\art` with a 3-day negative cache. The backup writer emits the legacy `Husk\PC Games|Emulators|ROMs|Clips` layout with `Emulators\<Emulator>\program|dataN`, `ROMs\<Console>\<Franchise>`, `Clips\<Game>\files`, manifests, `_about.txt`, `_catalog.txt` and compressed integrity inventories; `HuskBackupRequest` accepts `games`, `emulators`, `roms` and `clips`. Scan cache version 2 / scanner version 3 stores all four kinds.
+- Heads-up for the other agent: restore is still C#-only; clip playback/editing and FFmpeg consent/download are still C#-only; pause/cancel is not wired into the Node backup writer; `gridKey` is stored by Node but not exposed in Settings. The IPC contract additions are `husk:library:scan` returning `{games, emulators, roms, clips, notes, watchPaths, steamRoot, cached, scannedAt}`, plus `husk:art:get`, `husk:clips:files`, `husk:folder:choose`, `husk:folders:add`, `husk:folders:remove`, `husk:path:size`, `husk:path:reveal`; `startBackup` now takes optional `emulators` / `roms` / `clips` arrays alongside `games`.
+- Verified how / not verified: `npm test` (33 passing), `npm run typecheck`, `npm run build`, `npm run dist:portable` and a DevTools-protocol smoke test of the packaged app against the real machine (60 games in 6 provider groups, 6 emulators, 0 ROMs, 26 clip folders, zero renderer exceptions, art fetched as data URLs, detail modal opens/closes, save checkbox toggles, group select/clear, selection carried into Backup). Emulator/ROM/clip backup is covered by disposable-folder unit tests only; no packaged end-to-end backup with those kinds has been run yet. ROM scanning is untested against real ROM files because this machine has none.

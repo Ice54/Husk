@@ -6,7 +6,7 @@ const { promisify } = require('node:util');
 const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
 
-const version = 1;
+const version = 2;
 const maxAgeMs = 24 * 60 * 60 * 1000;
 
 function createScanCache(directory) {
@@ -33,6 +33,9 @@ function createScanCache(directory) {
         fingerprint: String(fingerprint || ''),
         driveSignature: String(driveSignature || ''),
         games: payload.games || [],
+        emulators: payload.emulators || [],
+        roms: payload.roms || [],
+        clips: payload.clips || [],
         notes: payload.notes || [],
         watchPaths: payload.watchPaths || [],
         steamRoot: payload.steamRoot || '',

@@ -6,7 +6,7 @@ Windows 10/11, 64-bit. Use `Husk-Setup.exe` from Releases or the portable build.
 
 > **Project status:** early and still needs real-world testing of the current UI, installer, backup verification, and multi-track clip playback. Test with disposable data before trusting a backup.
 >
-> **Next-stack migration:** `desktop/` is the new Next.js/React + Electron/Node target. It is an initial vertical slice, not feature parity. The C# build at the repository root remains the usable app while scanning, backup/restore, verification, and clip features are ported and tested.
+> **Next-stack migration:** `desktop/` is the new Next.js/React + Electron/Node target. It now scans and backs up games, emulators, ROMs and clips with the legacy folder layout. Restore, clip playback/editing and the FFmpeg download flow are still C#-only, so the C# build at the repository root remains the usable app until the remaining slices are ported and tested.
 
 ## What Husk does
 
@@ -92,13 +92,13 @@ To build the static UI and a portable Electron folder on Windows:
 npm run dist:portable
 ```
 
-The current slice connects to local settings migration/persistence, destination selection, fixed/removable drive listing, backup discovery, read-only backup verification, and cached game scanning (Steam, Epic, GOG/Ubisoft/EA registry entries, known game folders, Minecraft/Prism/CurseForge, itch.io, custom folders, and general save-folder matching). **It does not yet back up or restore anything, and emulator/ROM/clip scanning is still C#-only.** Use the root `build.bat` C# app for real backups until the Node services have feature parity and have passed end-to-end testing. The desktop target requires Node.js 22.12 or newer for development/build tooling. `npm test`, `npm run typecheck`, `npm run build`, and `npm run dist:portable` have passed, and the packaged app has been smoke-tested with the DevTools protocol against a real 59-game Steam library.
+The current slice connects to local settings migration/persistence, destination selection, fixed/removable drive listing, backup discovery, read-only backup verification, cached scanning for games, emulators, ROMs and clips (Steam, Epic, GOG/Ubisoft/EA registry entries, known game folders, Minecraft/Prism/CurseForge, itch.io, custom folders, general save-folder matching, emulator program/settings folders, console ROM roots) and backup writing for all four kinds. The Library page mirrors the classic cover grid (provider/console/franchise grouping, search, art, detail modal) and clips live on their own page. **Restore, clip playback/editing and the FFmpeg download flow are still C#-only, and pause/cancel is not wired into the Node backup writer yet.** Use the root `build.bat` C# app for those until they are ported and tested. The desktop target requires Node.js 22.12 or newer for development/build tooling. `npm test`, `npm run typecheck`, `npm run build`, and `npm run dist:portable` have passed, and the packaged app has been smoke-tested with the DevTools protocol against a real 60-game / 6-emulator / 26-clip-folder library.
 
 ### Migration checklist
 
-1. ~~Port game detection.~~ Steam (registry + library VDF + manifests), Epic manifests, GOG/Ubisoft/EA registry entries, well-known game folders, Minecraft/Prism/CurseForge/itch.io, Steam userdata saves, general save-folder matching, and custom folders are ported. Add emulators, ROMs, clips, and cache invalidation checks next.
-2. Port backup/restore manifests and legacy GameVault compatibility; keep copy operations cancellable, resumable, and low-priority.
-3. ~~Port the compressed integrity inventory and read-only verification, including legacy behavior.~~ Backup discovery and read-only verification are ported; the inventory is still written only by the C# app.
+1. ~~Port game detection.~~ Steam (registry + library VDF + manifests), Epic manifests, GOG/Ubisoft/EA registry entries, well-known game folders, Minecraft/Prism/CurseForge/itch.io, Steam userdata saves, general save-folder matching, and custom folders are ported. Emulator, ROM and clip scanning are ported too; cache invalidation checks still need review.
+2. Port restore and legacy GameVault restore compatibility; keep copy operations cancellable, resumable, and low-priority. The Node backup writer already emits the legacy `Husk\PC Games|Emulators|ROMs|Clips` layout, `manifest.json`, `_about.txt` and integrity inventories.
+3. ~~Port the compressed integrity inventory and read-only verification, including legacy behavior.~~ Backup discovery, read-only verification, and inventory writing on new backups are ported; restore-time verification is part of the restore work.
 4. Port multi-track clip playback, sidecar matching, trim/frame capture, and FFmpeg consent/download behavior.
 5. Add progress, pause/cancel, logging, settings, and safe IPC validation for every backend operation.
 6. Add migration tests and disposable-folder end-to-end tests, then compare output against the current C# app before switching the default build.

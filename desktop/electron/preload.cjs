@@ -4,11 +4,20 @@ contextBridge.exposeInMainWorld('husk', Object.freeze({
   getState: () => ipcRenderer.invoke('husk:app:state'),
   listDrives: () => ipcRenderer.invoke('husk:drives:list'),
   findBackups: () => ipcRenderer.invoke('husk:backups:find'),
-  scanGames: (force) => ipcRenderer.invoke('husk:games:scan', { force: !!force }),
+  scanLibrary: (force) => ipcRenderer.invoke('husk:library:scan', { force: !!force }),
+  getArt: (request) => ipcRenderer.invoke('husk:art:get', request),
+  getClipFiles: (folder) => ipcRenderer.invoke('husk:clips:files', folder),
+  measurePath: (folder) => ipcRenderer.invoke('husk:path:size', folder),
+  chooseFolder: (title) => ipcRenderer.invoke('husk:folder:choose', { title }),
+  addLibraryFolder: (kind, folder) => ipcRenderer.invoke('husk:folders:add', { kind, folder }),
+  removeLibraryFolder: (kind, folder) => ipcRenderer.invoke('husk:folders:remove', { kind, folder }),
+  startBackup: (payload) => ipcRenderer.invoke('husk:backup:start', payload),
+  cancelBackup: () => ipcRenderer.invoke('husk:backup:cancel'),
   verifyBackup: (directory) => ipcRenderer.invoke('husk:backups:verify', directory),
   chooseDestination: () => ipcRenderer.invoke('husk:destination:choose'),
   setDestination: (value) => ipcRenderer.invoke('husk:destination:set', value),
   openPath: (value) => ipcRenderer.invoke('husk:path:open', value),
+  showPath: (value) => ipcRenderer.invoke('husk:path:reveal', value),
   onEvent(callback) {
     if (typeof callback !== 'function') return () => {};
     const handler = (_event, message) => callback(message);

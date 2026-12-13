@@ -2,6 +2,12 @@
 
 Husk is a Windows game backup/restore tool. The current feature-complete build is the legacy C# 5 + WebView2 app (`backend/` + `frontend/`), built by root `build.bat`; it remains the fallback until the Node app reaches parity. The new target is `desktop/`: React/Next.js static frontend in Electron, with Node in Electron main behind a preload IPC bridge. Formerly GameVault; legacy `GameVault` backups/manifests and `%AppData%\GameVault` settings are still handled.
 
+## Working agreement
+- Claude is the main **frontend developer** (`frontend/`, and `desktop/src/` when asked); the owner sometimes asks Claude for backend work too.
+- Every request from the owner is appended to `requests/REQUEST_LOG.md` before work starts, and entries stay there permanently (only Status/Result lines change).
+- Frontend work that needs a backend capability goes in `requests/FRONTEND_BACKEND.md` as an `FE-###` item; don't work around it in `backend/` unless the owner asks for backend work.
+- Several agents (Claude in the chat app, OpenCode) work on this repo. Read `AGENTS.md` and the latest entries of `requests/WORK_LOG.md` before changing anything, and log what you did there when you finish. Claude can only see the folder during a conversation, so the log is how it catches up on what the other agent did.
+
 ## Hard constraints
 - C# 5 only: no `$""`, `?.`, `nameof`, `out var`, auto-property initializers, expression-bodied members. Lambdas, async/await, LINQ are fine.
 - Qualify `System.Windows.Forms.Timer`. Threads via `new Thread(new ThreadStart(delegate() {...}))`; marshal to the UI with `UI(Action)`.

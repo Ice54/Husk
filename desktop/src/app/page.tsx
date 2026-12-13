@@ -3,13 +3,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AppSidebar, type AppPage } from '@/components/app-sidebar';
 import { BackupList } from '@/components/backup-list';
+import { BackupPicker } from '@/components/backup-picker';
+import { ClipsView } from '@/components/clips-view';
 import { DriveCard } from '@/components/drive-card';
-import { GameList } from '@/components/game-list';
+import { LibraryView } from '@/components/library-view';
 import { huskApi } from '@/lib/husk-api';
+import { emulatorKey, emptySelection, toggleMany, toggleSet, type LibrarySelection } from '@/lib/library';
 
 type Page = AppPage;
-const pageLabels: Record<Page, string> = { home: 'Home', library: 'Library', restore: 'Restore', activity: 'Activity', settings: 'Settings' };
-const pageIcons: Record<Page, string> = { home: '⌂', library: '▦', restore: '↶', activity: '≋', settings: '⚙' };
+type LibraryKind = 'games' | 'emulators' | 'roms' | 'clips';
+type SaveKind = 'games' | 'emulators';
+
+const pageLabels: Record<Page, string> = { home: 'Home', library: 'Library', clips: 'Clips', backup: 'Backup', restore: 'Restore', activity: 'Activity', settings: 'Settings' };
+const pageIcons: Record<Page, string> = { home: '⌂', library: '▦', clips: '▷', backup: '⇪', restore: '↶', activity: '≋', settings: '⚙' };
 
 function formatBytes(value: number) {
   if (!Number.isFinite(value) || value < 0) return 'Unavailable';
@@ -31,15 +37,27 @@ export default function Home() {
   const [verification, setVerification] = useState<Record<string, HuskVerifyResult>>({});
   const [verifying, setVerifying] = useState(false);
   const [verifyProgress, setVerifyProgress] = useState('');
-  const [games, setGames] = useState<HuskGame[]>([]);
-  const [scanNotes, setScanNotes] = useState<string[]>([]);
+  const [library, setLibrary] = useState<HuskScanResult | null>(null);
+  const [libraryLoaded, setLibraryLoaded] = useState(false);
   const [scanStage, setScanStage] = useState('');
   const [scanCached, setScanCached] = useState(false);
   const [scannedAt, setScannedAt] = useState(0);
   const [scanning, setScanning] = useState(false);
-  const [gamesLoaded, setGamesLoaded] = useState(false);
+  const [selection, setSelection] = useState<LibrarySelection>(emptySelection);
+  const [includeGame, setIncludeGame] = useState(true);
+  const [includeSaves, setIncludeSaves] = useState(true);
+  const [backingUp, setBackingUp] = useState(false);
+  const [backupStatus, setBackupStatus] = useState('');
+  const [backupProgress, setBackupProgress] = useState({ copiedBytes: 0, totalBytes: 0, copiedFiles: 0 });
+  const [backupLog, setBackupLog] = useState<string[]>([]);
   const destination = settings?.destination || '';
   const selectedDrive = useMemo(() => drives.find((drive) => drive.root.toUpperCase() === destination.toUpperCase()), [drives, destination]);
+  const games = library?.games || [];
+  const selectedGames = games.filter((game) => selection.games.has(game.installPath));
+  const selectedEmulators = (library?.emulators || []).filter((emulator) => selection.emulators.has(emulatorKey(emulator)));
+  const selectedRoms = (library?.roms || []).filter((rom) => selection.roms.has(rom.path));
+  const selectedClips = (library?.clips || []).filter((clip) => selection.clips.has(clip.folder));
+  const selectedTotal = selectedGames.length + selectedEmulators.length + selectedRoms.length + selectedClips.length;
 
   useEffect(() => {
     let live = true;
@@ -48,7 +66,7 @@ export default function Home() {
         if (!live) return;
         setSettings(state.settings);
         setDrives(found);
-        setMessage('Local Node bridge connected. Scanning, backup, and restore are not ported yet; backup verification is available in Restore.');
+        setMessage('Local Node bridge connected. Scanning, backup discovery, verification, and game backups are available; restore and clip playback are still being ported.');
       })
       .catch((error: unknown) => setMessage(error instanceof Error ? error.message : 'Could not connect to the local backend.'));
     return () => { live = false; };
@@ -62,6 +80,15 @@ export default function Home() {
       setVerifyProgress(`Checked ${checked} files · ${missing} missing · ${mismatched} size mismatches`);
     } else if (event.event === 'scan-progress') {
       setScanStage(String(event.stage || ''));
+    } else if (event.event === 'backup-progress') {
+      if (event.status) setBackupStatus(String(event.status));
+      setBackupProgress({
+        copiedBytes: Number(event.copiedBytes || 0),
+        totalBytes: Number(event.totalBytes || 0),
+        copiedFiles: Number(event.copiedFiles || 0),
+      });
+    } else if (event.event === 'backup-log') {
+      setBackupLog((current) => [...current.slice(-80), String(event.message || '')]);
     }
   }), []);
 
@@ -73,23 +100,132 @@ export default function Home() {
   }, [page, backupsLoaded]);
 
   useEffect(() => {
-    if (page !== 'library' || gamesLoaded) return;
-    runScan(false);
-  }, [page, gamesLoaded]);
+    if (page !== 'library' && page !== 'backup' && page !== 'clips') return;
+    if (!libraryLoaded) runScan(false);
+  }, [page, libraryLoaded]);
 
   async function runScan(force: boolean) {
     setScanning(true);
-    setScanStage(force ? 'Rescanning launchers and game folders…' : 'Reading cached scan results…');
+    setScanStage(force ? 'Rescanning launchers, emulators, ROMs, and clips…' : 'Reading cached scan results…');
     try {
-      const result = await huskApi.scanGames(force);
-      setGames(result.games);
-      setScanNotes(result.notes);
+      const result = await huskApi.scanLibrary(force);
+      setLibrary(result);
+      setLibraryLoaded(true);
       setScanCached(result.cached);
       setScannedAt(result.scannedAt);
-      setGamesLoaded(true);
-      setMessage(result.cached ? `Loaded ${result.games.length} game(s) from the local scan cache.` : `Scanned ${result.games.length} game(s).`);
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'Game scan failed.'); }
+      setMessage(result.cached
+        ? `Loaded ${result.games.length} game(s), ${result.emulators.length} emulator(s), ${result.roms.length} ROM(s), and ${result.clips.length} clip folder(s) from the local scan cache.`
+        : `Scanned ${result.games.length} game(s), ${result.emulators.length} emulator(s), ${result.roms.length} ROM(s), and ${result.clips.length} clip folder(s).`);
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Library scan failed.'); }
     finally { setScanning(false); setScanStage(''); }
+  }
+
+  function toggleItem(kind: LibraryKind, key: string) {
+    setSelection((current) => ({ ...current, [kind]: toggleSet(current[kind], key) }));
+  }
+
+  function toggleItems(kind: LibraryKind, keys: string[], on: boolean) {
+    setSelection((current) => ({ ...current, [kind]: toggleMany(current[kind], keys, on) }));
+  }
+
+  function toggleSave(kind: SaveKind, key: string, index: number) {
+    setLibrary((current) => {
+      if (!current) return current;
+      if (kind === 'games') {
+        return {
+          ...current,
+          games: current.games.map((game) => game.installPath === key
+            ? { ...game, saves: game.saves.map((save, at) => at === index ? { ...save, selected: save.selected === false } : save) }
+            : game),
+        };
+      }
+      return {
+        ...current,
+        emulators: current.emulators.map((emulator) => emulatorKey(emulator) === key
+          ? { ...emulator, comps: emulator.comps.map((comp, at) => at === index ? { ...comp, selected: comp.selected === false } : comp) }
+          : emulator),
+      };
+    });
+  }
+
+  function addItemFolder(kind: SaveKind, key: string, folder: string) {
+    if (kind === 'games') {
+      setLibrary((current) => current ? {
+        ...current,
+        games: current.games.map((game) => game.installPath === key
+          ? { ...game, saves: [...game.saves, { folder, source: 'Added manually', selected: true }] }
+          : game),
+      } : current);
+      return;
+    }
+    setLibrary((current) => {
+      if (!current) return current;
+      const emulators = current.emulators.map((emulator) => emulatorKey(emulator) === key
+        ? { ...emulator, comps: [...emulator.comps, { label: 'Added manually', folder, exclude: [], selected: true, size: -1 }] }
+        : emulator);
+      huskApi.measurePath(folder)
+        .then((size) => setLibrary((live) => live ? {
+          ...live,
+          emulators: live.emulators.map((emulator) => emulatorKey(emulator) === key
+            ? { ...emulator, comps: emulator.comps.map((comp) => comp.folder === folder && comp.size === -1 ? { ...comp, size } : comp) }
+            : emulator),
+        } : live))
+        .catch(() => { });
+      return { ...current, emulators };
+    });
+  }
+
+  async function addLibraryFolder(kind: HuskLibraryFolderKind) {
+    const titles: Record<HuskLibraryFolderKind, string> = {
+      games: "Select a game's install folder (any drive). Works for old games and anything the launchers don't know about.",
+      emulators: 'Pick a folder that contains an emulator (it is searched a few levels deep)',
+      roms: 'Pick a folder that contains your ROM collection',
+      clips: 'Pick a folder with game recordings or screenshots',
+    };
+    try {
+      const folder = await huskApi.chooseFolder(titles[kind]);
+      if (!folder) return;
+      await huskApi.addLibraryFolder(kind, folder);
+      setMessage(`Added ${folder}. Rescanning…`);
+      await runScan(true);
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not add the folder.'); }
+  }
+
+  function openPath(value: string) {
+    huskApi.openPath(value).then((error) => { if (error) setMessage(String(error)); }).catch((reason: unknown) => setMessage(reason instanceof Error ? reason.message : 'Could not open the path.'));
+  }
+
+  function showPath(value: string) {
+    huskApi.showPath(value).catch((reason: unknown) => setMessage(reason instanceof Error ? reason.message : 'Could not show the file.'));
+  }
+
+  async function startBackup() {
+    if (selectedTotal === 0) { setMessage('Select at least one game, emulator, ROM, or clip folder to back up.'); return; }
+    if (selectedGames.length > 0 && !includeGame && !includeSaves) { setMessage('Choose game files, save data, or both.'); return; }
+    if (!destination) { setMessage('Choose a backup destination on Home first.'); return; }
+    setBackingUp(true);
+    setBackupLog([]);
+    setBackupProgress({ copiedBytes: 0, totalBytes: 0, copiedFiles: 0 });
+    setBackupStatus('Starting backup…');
+    try {
+      const result = await huskApi.startBackup({
+        games: selectedGames,
+        emulators: selectedEmulators,
+        roms: selectedRoms,
+        clips: selectedClips,
+        includeGame,
+        includeSaves,
+        selectedSaves: includeSaves ? selectedGames.flatMap((game) => game.saves.filter((save) => save.selected !== false).map((save) => `${game.installPath}|${save.folder}`)) : [],
+      });
+      setBackupsLoaded(false);
+      setMessage(result.cancelled
+        ? `Backup cancelled. ${result.ok} item(s) completed.`
+        : `Backed up ${result.ok} item(s)${result.problems.length ? `, ${result.problems.length} with problems: ${result.problems.join(', ')}` : ''}. Location: ${result.vault}`);
+      if (!result.cancelled && result.ok > 0) {
+        setSettings((current) => current ? { ...current, lastBackup: new Date().toLocaleString('sv-SE').slice(0, 16), lastInfo: `${result.ok} item(s)` } : current);
+      }
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Backup failed.'); }
+    finally { setBackingUp(false); setBackupStatus(''); }
   }
 
   async function rescanBackups() {
@@ -148,7 +284,7 @@ export default function Home() {
     finally { setBusy(false); }
   }
 
-  async function chooseFolder() {
+  async function chooseDestination() {
     setBusy(true);
     try {
       const path = await huskApi.chooseDestination();
@@ -161,15 +297,22 @@ export default function Home() {
     finally { setBusy(false); }
   }
 
+  const counts = {
+    games: library?.games.length || 0,
+    emulators: library?.emulators.length || 0,
+    roms: library?.roms.length || 0,
+    clips: library?.clips.length || 0,
+  };
+
   return <main className="app-shell">
     <AppSidebar page={page} onNavigate={setPage} />
 
     <section className="content">
       {page === 'home' ? <>
-        <header className="page-header"><div><div className="eyebrow">YOUR LOCAL LIBRARY</div><h1>Home</h1><p>Keep games, saves, and recordings safe in one place.</p></div><span className="version-pill">Next.js migration preview</span></header>
+        <header className="page-header"><div><div className="eyebrow">YOUR LOCAL LIBRARY</div><h1>Home</h1><p>Keep games, saves, emulators, ROMs, and recordings safe in one place.</p></div><span className="version-pill">Next.js migration preview</span></header>
         <section className="hero card">
           <div className="hero-copy"><span className="status-pill"><i />{destination ? 'Destination selected' : 'Setup required'}</span><h2>{destination ? 'Your backup destination is ready' : 'Choose where backups should live'}</h2><p>{destination || 'Select an internal drive, external disk, or network folder.'}</p></div>
-          <button className="button primary" onClick={chooseFolder} disabled={busy}>{destination ? 'Change folder' : 'Choose folder'}</button>
+          <button className="button primary" onClick={chooseDestination} disabled={busy}>{destination ? 'Change folder' : 'Choose folder'}</button>
         </section>
         <section className="section-head"><div><h2>Available drives</h2><p>Choose a local or removable drive as the destination.</p></div><button className="button secondary" onClick={refreshDrives} disabled={busy}>Refresh</button></section>
         <div className="drive-grid">
@@ -178,17 +321,70 @@ export default function Home() {
             formatBytes={formatBytes} onSelect={() => saveDestination(drive.root)} />)}
           {drives.filter((drive) => drive.ready).length === 0 && <div className="empty card">No ready fixed or removable drives were found.</div>}
         </div>
-        <section className="section-head lower"><div><h2>Library summary</h2><p>These scanner services are still being ported from the C# app.</p></div></section>
-        <div className="summary-grid">{['PC games', 'Emulators', 'ROMs', 'Clips'].map((label) => <div key={label} className="summary card"><span>{label}</span><strong>—</strong><small>Migration pending</small></div>)}</div>
-        <div className="notice"><strong>Migration status</strong><span>The existing C# build remains the feature-complete Husk app. This Next.js/Electron target currently connects to local settings, folder selection, and drive discovery only.</span></div>
-      </> : page === 'library' ? <>
-        <header className="page-header"><div><div className="eyebrow">INSTALLED GAMES</div><h1>Library</h1><p>Steam, Epic, known game folders, Minecraft launchers, itch.io, and custom folders.</p></div><button className="button primary" onClick={() => runScan(true)} disabled={scanning}>Rescan</button></header>
-        {scanStage && <div className="progress-line">{scanStage}</div>}
-        <section className="section-head"><div><h2>{games.length} game{games.length === 1 ? '' : 's'}</h2><p>{scanCached ? 'Cached result' : 'Fresh scan'}{scannedAt ? ` · ${new Date(scannedAt).toLocaleString()}` : ''} · Save matching outside launcher folders, emulators, ROMs, and clips are still C#-only.</p></div></section>
-        <GameList games={games} formatBytes={formatBytes} onOpen={(folder) => {
-          huskApi.openPath(folder).then((error) => { if (error) setMessage(String(error)); }).catch((reason: unknown) => setMessage(reason instanceof Error ? reason.message : 'Could not open the folder.'));
-        }} />
-        {scanNotes.length > 0 && <div className="notice"><strong>Scan notes</strong>{scanNotes.slice(0, 6).map((note) => <span key={note}>{note}</span>)}</div>}
+        <section className="section-head lower"><div><h2>Library summary</h2><p>Games, emulators, ROMs, and clips are scanned locally.</p></div></section>
+        <div className="summary-grid">
+          <div className="summary card"><span>PC games</span><strong>{libraryLoaded ? counts.games : '—'}</strong><small>{libraryLoaded ? 'Detected games' : 'Open Library to scan'}</small></div>
+          <div className="summary card"><span>Emulators</span><strong>{libraryLoaded ? counts.emulators : '—'}</strong><small>{libraryLoaded ? 'Programs and settings' : 'Open Library to scan'}</small></div>
+          <div className="summary card"><span>ROMs</span><strong>{libraryLoaded ? counts.roms : '—'}</strong><small>{libraryLoaded ? 'Across all consoles' : 'Open Library to scan'}</small></div>
+          <div className="summary card"><span>Clip folders</span><strong>{libraryLoaded ? counts.clips : '—'}</strong><small>{libraryLoaded ? 'Recordings and screenshots' : 'Open Clips to scan'}</small></div>
+        </div>
+        <div className="notice"><strong>Migration status</strong><span>The C# build remains the feature-complete Husk app. This Next.js/Electron target supports local settings, destination selection, game/emulator/ROM/clip scanning, game/save backups, backup discovery, and read-only verification. Restore, emulator/ROM/clip backup, and clip playback are not ported yet.</span></div>
+      </> : page === 'library' ? <LibraryView
+        result={library}
+        scanning={scanning}
+        scanStage={scanStage}
+        scanCached={scanCached}
+        scannedAt={scannedAt}
+        selection={selection}
+        formatBytes={formatBytes}
+        onToggle={toggleItem}
+        onToggleMany={toggleItems}
+        onRescan={() => runScan(true)}
+        onAddFolder={addLibraryFolder}
+        onToggleSave={toggleSave}
+        onAddItemFolder={addItemFolder}
+        onOpenPath={openPath}
+        onShowPath={showPath}
+        onMessage={setMessage}
+      /> : page === 'clips' ? <ClipsView
+        clips={library?.clips || []}
+        scanning={scanning}
+        scanStage={scanStage}
+        formatBytes={formatBytes}
+        selection={selection.clips}
+        onToggle={(folder) => toggleItem('clips', folder)}
+        onToggleMany={(folders, on) => toggleItems('clips', folders, on)}
+        onRescan={() => runScan(true)}
+        onAddFolder={() => addLibraryFolder('clips')}
+        onOpenPath={openPath}
+        onShowPath={showPath}
+        onMessage={setMessage}
+      /> : page === 'backup' ? <>
+        <header className="page-header"><div><div className="eyebrow">LOCAL COPY</div><h1>Backup</h1><p>Copy selected games, emulators, ROMs, and clips into the Husk folder on your destination.</p></div><button className="button primary" onClick={startBackup} disabled={backingUp || selectedTotal === 0 || !destination}>Back up {selectedTotal || ''}</button></header>
+        {!destination && <div className="notice"><strong>Destination required</strong><span>Choose a destination folder on Home before starting a backup.</span></div>}
+        <div className="backup-options card">
+          <label><input type="checkbox" checked={includeGame} disabled={backingUp} onChange={() => setIncludeGame((value) => !value)} /> Game files</label>
+          <label><input type="checkbox" checked={includeSaves} disabled={backingUp} onChange={() => setIncludeSaves((value) => !value)} /> Save folders</label>
+          <span className="backup-destination">Destination: {destination || 'not set'}</span>
+        </div>
+        <div className="backup-selection card">
+          <span><b>{selectedGames.length}</b> game(s)</span>
+          <span><b>{selectedEmulators.length}</b> emulator(s)</span>
+          <span><b>{selectedRoms.length}</b> ROM(s)</span>
+          <span><b>{selectedClips.length}</b> clip folder(s)</span>
+          <small>Tick covers in the Library and Clips pages to change this selection.</small>
+        </div>
+        {backingUp && <div className="progress-panel card">
+          <div className="meter"><i style={{ width: `${backupProgress.totalBytes > 0 ? Math.min(100, (backupProgress.copiedBytes / backupProgress.totalBytes) * 100) : 0}%` }} /></div>
+          <div className="progress-copy"><strong>{backupStatus || 'Working…'}</strong><span>{formatBytes(backupProgress.copiedBytes)} of {formatBytes(backupProgress.totalBytes)} · {backupProgress.copiedFiles} files</span></div>
+          <button className="button secondary" onClick={() => { void huskApi.cancelBackup(); }}>Cancel</button>
+        </div>}
+        <section className="section-head"><div><h2>Select games</h2><p>{games.length} game(s) found · tick covers in the Library, or use the buttons here.</p></div><div className="button-row">
+          <button className="button secondary" onClick={() => setSelection((current) => ({ ...current, games: new Set(games.map((game) => game.installPath)) }))} disabled={backingUp || games.length === 0}>Select all</button>
+          <button className="button secondary" onClick={() => setSelection((current) => ({ ...current, games: new Set() }))} disabled={backingUp || selection.games.size === 0}>Clear</button>
+        </div></section>
+        <BackupPicker games={games} selected={selection.games} disabled={backingUp} formatBytes={formatBytes} onToggle={(installPath) => toggleItem('games', installPath)} />
+        {backupLog.length > 0 && <pre className="backup-log">{backupLog.slice(-14).join('\n')}</pre>}
       </> : page === 'restore' ? <>
         <header className="page-header"><div><div className="eyebrow">READ-ONLY CHECK</div><h1>Restore</h1><p>Backups found on connected drives. Restore itself is not ported yet; verification is.</p></div></header>
         <section className="section-head"><div><h2>Backup items</h2><p>New backups carry a compressed size inventory; legacy backups get basic checks.</p></div><div className="button-row">

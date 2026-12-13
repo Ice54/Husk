@@ -1,10 +1,11 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
+const { defaultPaths } = require('./paths.cjs');
 
 // Provider order copied from backend/Core.cs so the Library keeps the same grouping.
 const providerOrder = ['Steam', 'Epic', 'GOG', 'Ubisoft', 'EA', 'Xbox', 'Rockstar', 'Amazon', 'Prism', 'Minecraft', 'CurseForge', 'itch.io', 'Other', 'Custom'];
-const scanVersion = 2;
+const scanVersion = 3;
 
 // Folder under a drive root -> launcher label.
 const gameRoots = [
@@ -477,20 +478,6 @@ async function attachSaveFolders(games, paths) {
   }
 }
 
-function defaultPaths() {
-  const profile = process.env.USERPROFILE || '';
-  const publicRoot = process.env.PUBLIC || 'C:\\Users\\Public';
-  const roaming = process.env.APPDATA || '';
-  return {
-    profile,
-    roaming,
-    local: process.env.LOCALAPPDATA || '',
-    documents: path.join(profile, 'Documents'),
-    publicDocuments: path.join(publicRoot, 'Documents'),
-    programData: process.env.ProgramData || 'C:\\ProgramData',
-  };
-}
-
 async function scanGames(options = {}) {
   const drives = (options.drives || []).filter(Boolean);
   const paths = { ...defaultPaths(), ...(options.paths || {}) };
@@ -507,6 +494,9 @@ async function scanGames(options = {}) {
 
   collector.games.sort((a, b) => providerRank(a.provider) - providerRank(b.provider)
     || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  for (const game of collector.games) {
+    if (!game.artId && game.provider === 'Steam' && /^[0-9]{1,20}$/.test(game.id)) game.artId = game.id;
+  }
 
   return { games: collector.games, notes: collector.notes, watchPaths: collector.watchPaths, steamRoot: steamRoot || '' };
 }
