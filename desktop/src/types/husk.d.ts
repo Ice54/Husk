@@ -38,6 +38,63 @@ declare global {
     summary: string;
   }
 
+  interface HuskBackupSaveDetail {
+    dir: string;
+    stored: string;
+    size: number;
+    label: string;
+    program: boolean;
+  }
+
+  interface HuskBackupFileDetail {
+    file: string;
+    original: string;
+    title: string;
+    franchise: string;
+    system: string;
+    size: number;
+    isSave: boolean;
+  }
+
+  interface HuskBackupDetail {
+    directory: string;
+    name: string;
+    kind: string;
+    kindName: string;
+    provider: string;
+    date: string;
+    complete: boolean;
+    size: number;
+    hasGame: boolean;
+    gameSize: number;
+    installPath: string;
+    installFolder: string;
+    steamAppsDir: string;
+    steamRoot: string;
+    launcherFile: string;
+    saves: HuskBackupSaveDetail[];
+    files: HuskBackupFileDetail[];
+  }
+
+  interface HuskRestoreRequest {
+    directories: string[];
+    custom: boolean;
+    customDir?: string;
+    includePrimary: boolean;
+    includeData: boolean;
+    safety: boolean;
+  }
+
+  interface HuskRestoreResult {
+    ok: number;
+    problems: string[];
+    cancelled: boolean;
+    notes: string[];
+    restoredBytes: number;
+    restoredFiles: number;
+    safetyRoot: string;
+  }
+
   interface HuskGameSave {
     folder: string;
     source: string;
@@ -183,6 +240,9 @@ declare global {
       startBackup(payload: HuskBackupRequest): Promise<HuskBackupResult>;
       cancelBackup(): Promise<boolean>;
       verifyBackup(directory: string): Promise<HuskVerifyResult>;
+      getBackupDetail(directory: string): Promise<HuskBackupDetail>;
+      startRestore(payload: HuskRestoreRequest): Promise<HuskRestoreResult>;
+      cancelRestore(): Promise<boolean>;
       chooseDestination(): Promise<string | null>;
       setDestination(value: string): Promise<string>;
       openPath(value: string): Promise<string>;

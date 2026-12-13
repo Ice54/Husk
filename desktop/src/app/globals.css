@@ -73,3 +73,15 @@
 .backup-selection{display:flex;flex-wrap:wrap;align-items:center;gap:18px;padding:12px 18px;margin:0 0 6px;color:var(--muted);font-size:12px}
 .backup-selection b{color:var(--text);font-size:13px}
 .backup-selection small{flex-basis:100%;color:var(--dim);font-size:11px}
+
+.restore-options{display:flex;flex-direction:column;gap:12px;padding:14px 18px;margin:0 0 6px}
+.restore-targets{display:flex;flex-wrap:wrap;gap:18px;color:var(--muted);font-size:12px}
+.restore-targets label{display:flex;align-items:center;gap:8px;cursor:pointer}
+.restore-targets input{accent-color:var(--accent)}
+.restore-folder{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--border);background:var(--panel2);border-radius:10px;color:var(--muted);font-size:12px}
+.restore-folder span{color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.restore-folder small{flex-basis:100%;color:var(--dim);font-size:11px}
+
+.restore-report{display:flex;flex-direction:column;gap:4px;padding:14px 18px;margin:0 0 6px;border-left:3px solid var(--accent)}
+.restore-report strong{font-size:13px}
+.restore-report span{color:var(--muted);font-size:12px;line-height:1.55}

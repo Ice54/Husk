@@ -505,4 +505,4 @@ function scoreDriveSignature(drives) {
   return drives.slice().sort().join('|').toLowerCase();
 }
 
-module.exports = { scanGames, scanVersion, parseSteamManifest, parseVdfLibraries, parseRegistryTree, normalizeName, attachSaveFolders, providerRank, gameRoots, ignoredFolders, scoreDriveSignature, defaultPaths };
+module.exports = { scanGames, scanVersion, parseSteamManifest, parseVdfLibraries, parseRegistryTree, normalizeName, attachSaveFolders, providerRank, gameRoots, ignoredFolders, scoreDriveSignature, defaultPaths, findSteamRoot };

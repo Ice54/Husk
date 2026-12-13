@@ -102,5 +102,5 @@ How it is used:
 - Area: both (React renderer in `desktop/src/`, Node/Electron services in `desktop/electron/`)
 - Request (Ice's words): "ok so ill tell open code this after the limit resets in the meanwhile complete the react and nodejs transfer"
 - Status: In progress
-- Result / files changed: see W-006 in `WORK_LOG.md`
+- Result / files changed: see W-006 (full legacy Library, Clips page, scanning/art, multi-kind backup) and W-007 (restore for games, emulators, ROMs and clips) in `WORK_LOG.md`
 - Follow-ups: Ice will give OpenCode the coordination prompt after its usage limit resets

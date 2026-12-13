@@ -37,6 +37,16 @@ export default function Home() {
   const [verification, setVerification] = useState<Record<string, HuskVerifyResult>>({});
   const [verifying, setVerifying] = useState(false);
   const [verifyProgress, setVerifyProgress] = useState('');
+  const [restoreCustom, setRestoreCustom] = useState(false);
+  const [restoreCustomDir, setRestoreCustomDir] = useState('');
+  const [restorePrimary, setRestorePrimary] = useState(true);
+  const [restoreData, setRestoreData] = useState(true);
+  const [restoreSafety, setRestoreSafety] = useState(true);
+  const [restoring, setRestoring] = useState(false);
+  const [restoreStatus, setRestoreStatus] = useState('');
+  const [restoreReport, setRestoreReport] = useState('');
+  const [restoreProgress, setRestoreProgress] = useState({ restoredBytes: 0, totalBytes: 0, restoredFiles: 0 });
+  const [restoreLog, setRestoreLog] = useState<string[]>([]);
   const [library, setLibrary] = useState<HuskScanResult | null>(null);
   const [libraryLoaded, setLibraryLoaded] = useState(false);
   const [scanStage, setScanStage] = useState('');
@@ -66,7 +76,7 @@ export default function Home() {
         if (!live) return;
         setSettings(state.settings);
         setDrives(found);
-        setMessage('Local Node bridge connected. Scanning, backup discovery, verification, and game backups are available; restore and clip playback are still being ported.');
+        setMessage('Local Node bridge connected. Scanning, backup, restore, discovery, and verification are available; clip playback is still being ported.');
       })
       .catch((error: unknown) => setMessage(error instanceof Error ? error.message : 'Could not connect to the local backend.'));
     return () => { live = false; };
@@ -89,6 +99,15 @@ export default function Home() {
       });
     } else if (event.event === 'backup-log') {
       setBackupLog((current) => [...current.slice(-80), String(event.message || '')]);
+    } else if (event.event === 'restore-progress') {
+      if (event.status) setRestoreStatus(String(event.status));
+      setRestoreProgress({
+        restoredBytes: Number(event.copiedBytes || 0),
+        totalBytes: Number(event.totalBytes || 0),
+        restoredFiles: Number(event.copiedFiles || 0),
+      });
+    } else if (event.event === 'restore-log') {
+      setRestoreLog((current) => [...current.slice(-80), String(event.message || '')]);
     }
   }), []);
 
@@ -267,6 +286,58 @@ export default function Home() {
     finally { setVerifying(false); setVerifyProgress(''); }
   }
 
+  async function chooseRestoreFolder() {
+    try {
+      const folder = await huskApi.chooseFolder('Restore into this folder (for Steam: a Steam library folder). Emulator settings in AppData always go back to their original place.');
+      if (folder) setRestoreCustomDir(folder);
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not select the restore folder.'); }
+  }
+
+  async function startRestore() {
+    const targets = backups.filter((backup) => selectedBackups.has(backup.id));
+    if (targets.length === 0) { setMessage('Select at least one backup to restore.'); return; }
+    if (restoreCustom && !restoreCustomDir) { setMessage('Pick the folder to restore into, or choose "Put everything back where it was".'); return; }
+    if (!restorePrimary && !restoreData) { setMessage('Choose game files, save data, or both.'); return; }
+    setRestoring(true);
+    setRestoreLog([]);
+    setRestoreReport('');
+    setRestoreStatus('Starting restore…');
+    setRestoreProgress({ restoredBytes: 0, totalBytes: 0, restoredFiles: 0 });
+    try {
+      const result = await huskApi.startRestore({
+        directories: targets.map((backup) => backup.directory),
+        custom: restoreCustom,
+        customDir: restoreCustom ? restoreCustomDir : '',
+        includePrimary: restorePrimary,
+        includeData: restoreData,
+        safety: restoreSafety,
+      });
+      const notes = result.notes.map((note) => {
+        if (note === 'steam') return 'Restart Steam completely so it picks up the games.';
+        if (note.startsWith('steamlib:')) return `If ${note.slice(9)} isn't a library yet, add its folder in Steam > Settings > Storage.`;
+        if (note === 'epic') return 'Close and reopen the Epic Games Launcher; if a game shows as not installed, use Install and point it at the restored folder.';
+        if (note === 'other') return 'GOG / Ubisoft / EA / others: files are back, but the launcher may need you to locate or scan for the game once.';
+        if (note === 'emu') return 'Emulator settings, saves and firmware were put back, so they should open already set up.';
+        return note;
+      });
+      setMessage([
+        result.cancelled
+          ? `Restore cancelled. ${result.ok} item(s) completed.`
+          : `Restored ${result.ok} item(s)${result.problems.length ? `, ${result.problems.length} with problems: ${result.problems.join(', ')}` : ''}.`,
+        ...notes,
+        result.safetyRoot ? `Existing data that was replaced was copied to ${result.safetyRoot} first.` : '',
+      ].filter(Boolean).join(' '));
+      setRestoreReport([
+        result.cancelled
+          ? `Restore cancelled. ${result.ok} item(s) completed.`
+          : `Restored ${result.ok} item(s)${result.problems.length ? `, ${result.problems.length} with problems: ${result.problems.join(', ')}` : ''}.`,
+        ...notes,
+        result.safetyRoot ? `Existing data that was replaced was copied to ${result.safetyRoot} first.` : '',
+      ].filter(Boolean).join(' '));
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Restore failed.'); }
+    finally { setRestoring(false); setRestoreStatus(''); }
+  }
+
   async function refreshDrives() {
     setBusy(true);
     try { setDrives(await huskApi.listDrives()); setMessage('Drive list refreshed.'); }
@@ -328,7 +399,7 @@ export default function Home() {
           <div className="summary card"><span>ROMs</span><strong>{libraryLoaded ? counts.roms : '—'}</strong><small>{libraryLoaded ? 'Across all consoles' : 'Open Library to scan'}</small></div>
           <div className="summary card"><span>Clip folders</span><strong>{libraryLoaded ? counts.clips : '—'}</strong><small>{libraryLoaded ? 'Recordings and screenshots' : 'Open Clips to scan'}</small></div>
         </div>
-        <div className="notice"><strong>Migration status</strong><span>The C# build remains the feature-complete Husk app. This Next.js/Electron target supports local settings, destination selection, game/emulator/ROM/clip scanning, game/save backups, backup discovery, and read-only verification. Restore, emulator/ROM/clip backup, and clip playback are not ported yet.</span></div>
+        <div className="notice"><strong>Migration status</strong><span>The C# build remains the feature-complete Husk app. This Next.js/Electron target supports local settings, destination selection, scanning, backup and restore for games, emulators, ROMs and clips, backup discovery, read-only verification, and the classic Library grid. Clip playback and editing are still C#-only.</span></div>
       </> : page === 'library' ? <LibraryView
         result={library}
         scanning={scanning}
@@ -386,14 +457,38 @@ export default function Home() {
         <BackupPicker games={games} selected={selection.games} disabled={backingUp} formatBytes={formatBytes} onToggle={(installPath) => toggleItem('games', installPath)} />
         {backupLog.length > 0 && <pre className="backup-log">{backupLog.slice(-14).join('\n')}</pre>}
       </> : page === 'restore' ? <>
-        <header className="page-header"><div><div className="eyebrow">READ-ONLY CHECK</div><h1>Restore</h1><p>Backups found on connected drives. Restore itself is not ported yet; verification is.</p></div></header>
+        <header className="page-header"><div><div className="eyebrow">PUT DATA BACK</div><h1>Restore</h1><p>Restore selected backups to their original places, or copy them into another folder.</p></div></header>
         <section className="section-head"><div><h2>Backup items</h2><p>New backups carry a compressed size inventory; legacy backups get basic checks.</p></div><div className="button-row">
-          <button className="button secondary" onClick={rescanBackups} disabled={busy || verifying}>Rescan</button>
-          <button className="button primary" onClick={verifySelected} disabled={verifying || selectedBackups.size === 0}>Verify selected{selectedBackups.size ? ` (${selectedBackups.size})` : ''}</button>
+          <button className="button secondary" onClick={rescanBackups} disabled={busy || verifying || restoring}>Rescan</button>
+          <button className="button secondary" onClick={verifySelected} disabled={verifying || restoring || selectedBackups.size === 0}>Verify selected{selectedBackups.size ? ` (${selectedBackups.size})` : ''}</button>
+          <button className="button primary" onClick={startRestore} disabled={restoring || verifying || selectedBackups.size === 0}>Restore selected{selectedBackups.size ? ` (${selectedBackups.size})` : ''}</button>
         </div></section>
+        <div className="restore-options card">
+          <div className="restore-targets">
+            <label><input type="radio" name="restore-target" checked={!restoreCustom} disabled={restoring} onChange={() => setRestoreCustom(false)} /> Put everything back where it was</label>
+            <label><input type="radio" name="restore-target" checked={restoreCustom} disabled={restoring} onChange={() => setRestoreCustom(true)} /> Restore into another folder</label>
+          </div>
+          {restoreCustom && <div className="restore-folder">
+            <button className="button secondary" onClick={chooseRestoreFolder} disabled={restoring}>Choose folder</button>
+            <span>{restoreCustomDir || 'No folder selected yet'}</span>
+            <small>Steam games go into this library&apos;s steamapps folder; emulator settings in AppData always return to their original place.</small>
+          </div>}
+          <div className="backup-options">
+            <label><input type="checkbox" checked={restorePrimary} disabled={restoring} onChange={() => setRestorePrimary((value) => !value)} /> Game files, emulator programs and ROMs</label>
+            <label><input type="checkbox" checked={restoreData} disabled={restoring} onChange={() => setRestoreData((value) => !value)} /> Saves, settings, firmware and other data</label>
+            <label><input type="checkbox" checked={restoreSafety} disabled={restoring} onChange={() => setRestoreSafety((value) => !value)} /> Safety copies of replaced data</label>
+          </div>
+        </div>
         {verifyProgress && <div className="progress-line">{verifyProgress}</div>}
-        <BackupList backups={backups} selected={selectedBackups} verification={verification} verifying={verifying} formatBytes={formatBytes} onToggle={toggleBackup} />
-        <div className="notice"><strong>Verification only</strong><span>Husk compares per-file sizes from the backup inventory. It does not hash file contents, and it never modifies the backup.</span></div>
+        {restoring && <div className="progress-panel card">
+          <div className="meter"><i style={{ width: `${restoreProgress.totalBytes > 0 ? Math.min(100, (restoreProgress.restoredBytes / restoreProgress.totalBytes) * 100) : 0}%` }} /></div>
+          <div className="progress-copy"><strong>{restoreStatus || 'Working…'}</strong><span>{formatBytes(restoreProgress.restoredBytes)} of {formatBytes(restoreProgress.totalBytes)} · {restoreProgress.restoredFiles} files</span></div>
+          <button className="button secondary" onClick={() => { void huskApi.cancelRestore(); }}>Cancel</button>
+        </div>}
+        <BackupList backups={backups} selected={selectedBackups} verification={verification} verifying={verifying || restoring} formatBytes={formatBytes} onToggle={toggleBackup} />
+        {restoreReport && <div className="restore-report card"><strong>Restore finished</strong><span>{restoreReport}</span></div>}
+        {restoreLog.length > 0 && <pre className="backup-log">{restoreLog.slice(-14).join('\n')}</pre>}
+        <div className="notice"><strong>Overwrite and safety</strong><span>Files already in the destination are replaced by the backup copies. With safety copies on, existing saves and emulator settings are copied to Documents\Husk Restore Safety first. Verification compares per-file sizes, not file hashes.</span></div>
       </> : <>
         <header className="page-header"><div><div className="eyebrow">HUSK DESKTOP</div><h1>{pageLabels[page]}</h1><p>Feature parity is being migrated incrementally.</p></div></header>
         <div className="placeholder card"><div className="placeholder-icon">{pageIcons[page]}</div><h2>{page === 'settings' ? 'Local settings bridge is connected' : `${pageLabels[page]} backend is not ported yet`}</h2><p>{page === 'settings' ? 'Destination persistence and the local settings file are handled by the Node process.' : 'Use the current C# Husk build for this function until the Node service has parity and has passed backup/restore testing.'}</p></div>

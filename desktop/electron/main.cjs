@@ -4,7 +4,7 @@ const { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } = require('ele
 const { createSettingsStore } = require('./services/settings.cjs');
 const { listDrives } = require('./services/drives.cjs');
 const { findBackups, verifyBackup } = require('./services/backup-service.cjs');
-const { scanGames, scoreDriveSignature, scanVersion } = require('./services/scanner.cjs');
+const { scanGames, scoreDriveSignature, scanVersion, findSteamRoot } = require('./services/scanner.cjs');
 const { scanEmulators, measureTree } = require('./services/emulators.cjs');
 const { scanRoms } = require('./services/roms.cjs');
 const { scanClips, loadClipFiles } = require('./services/clips.cjs');
@@ -12,12 +12,14 @@ const { createArtStore, artDirectory } = require('./services/art.cjs');
 const { defaultPaths } = require('./services/paths.cjs');
 const { createScanCache } = require('./services/scan-cache.cjs');
 const { backupGames } = require('./services/backup.cjs');
+const { readBackupDetail, restoreBackups } = require('./services/restore.cjs');
 
 app.setName('Husk');
 app.setAppUserModelId('app.husk.desktop');
 
 let mainWindow;
 let backupJob = null;
+let restoreJob = null;
 const settings = createSettingsStore(app.getPath('userData'), app.getPath('appData'));
 const scanCache = createScanCache(app.getPath('userData'));
 const art = createArtStore({
@@ -302,6 +304,7 @@ function registerIpc() {
   ipcMain.handle('husk:backup:start', async (event, payload) => {
     assertMainWindow(event);
     if (backupJob) throw new Error('A backup is already running.');
+    if (restoreJob) throw new Error('Wait for the restore to finish first.');
     const input = payload && typeof payload === 'object' ? payload : {};
     const saved = await settings.load();
     if (!saved.destination) throw new Error('Choose a backup destination first.');
@@ -350,6 +353,58 @@ function registerIpc() {
     return verifyBackup(directory, (progress) => {
       sendEvent({ event: 'verification-progress', directory, ...progress });
     });
+  });
+
+  ipcMain.handle('husk:backups:detail', async (event, directory) => {
+    assertMainWindow(event);
+    if (typeof directory !== 'string' || !directory.trim() || directory.length > 32760) throw new TypeError('Invalid backup path');
+    return readBackupDetail(directory);
+  });
+
+  ipcMain.handle('husk:restore:start', async (event, payload) => {
+    assertMainWindow(event);
+    if (restoreJob) throw new Error('A restore is already running.');
+    if (backupJob) throw new Error('Wait for the backup to finish first.');
+    const input = payload && typeof payload === 'object' ? payload : {};
+    const directories = Array.isArray(input.directories)
+      ? input.directories.slice(0, 500).map((item) => text(item, 32760).trim()).filter(Boolean)
+      : [];
+    if (directories.length === 0) throw new Error('Select at least one backup to restore.');
+    const custom = input.custom === true;
+    const customDir = text(input.customDir, 32760).trim();
+    if (custom && !customDir) throw new Error('Pick the folder to restore into, or choose "Put everything back where it was".');
+    const includePrimary = input.includePrimary !== false;
+    const includeData = input.includeData !== false;
+    if (!includePrimary && !includeData) throw new Error('Choose game files, save data, or both.');
+    const stamp = new Date().toLocaleString('sv-SE').replace(' ', '_').replace(/:/g, '');
+    const documents = app.getPath('documents');
+    const job = { cancelled: false };
+    restoreJob = job;
+    try {
+      const currentSteam = await findSteamRoot().catch(() => '');
+      return await restoreBackups({
+        directories,
+        custom,
+        customDir,
+        includePrimary,
+        includeData,
+        safety: input.safety !== false,
+        safetyRoot: path.join(documents, 'Husk Restore Safety', stamp),
+        documents,
+        currentSteam: currentSteam || '',
+        isCancelled: () => job.cancelled,
+        onProgress: (progress) => sendEvent({ event: 'restore-progress', ...progress }),
+        onLog: (message) => sendEvent({ event: 'restore-log', message }),
+      });
+    } finally {
+      restoreJob = null;
+    }
+  });
+
+  ipcMain.handle('husk:restore:cancel', async (event) => {
+    assertMainWindow(event);
+    if (restoreJob) restoreJob.cancelled = true;
+    return !!(restoreJob && restoreJob.cancelled);
   });
 
   ipcMain.handle('husk:destination:choose', async (event) => {

@@ -16,7 +16,9 @@ function isInside(root, target) {
 async function readManifest(directory) {
   const filename = path.join(directory, 'manifest.json');
   try {
-    const manifest = JSON.parse(await fs.readFile(filename, 'utf8'));
+    let text = await fs.readFile(filename, 'utf8');
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+    const manifest = JSON.parse(text);
     if (!manifest || (manifest.tool !== 'Husk' && manifest.tool !== 'GameVault')) return null;
     return manifest;
   } catch { return null; }

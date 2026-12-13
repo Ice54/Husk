@@ -135,7 +135,9 @@ class CancelledError extends Error {
 
 async function readManifest(root) {
   try {
-    const manifest = JSON.parse(await fs.readFile(path.join(root, 'manifest.json'), 'utf8'));
+    let text = await fs.readFile(path.join(root, 'manifest.json'), 'utf8');
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+    const manifest = JSON.parse(text);
     return manifest && typeof manifest === 'object' ? manifest : {};
   } catch { return {}; }
 }
