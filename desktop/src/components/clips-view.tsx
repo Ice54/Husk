@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { CoverGrid, type CoverEntry } from '@/components/cover-grid';
+import { ClipPlayer } from '@/components/clip-player';
 import { DetailsModal, type DetailRow } from '@/components/details-modal';
 import { clipArt } from '@/lib/library';
 import { huskApi } from '@/lib/husk-api';
@@ -22,6 +23,7 @@ export function ClipsView({ clips, scanning, scanStage, formatBytes, selection, 
 }) {
   const [query, setQuery] = useState('');
   const [modal, setModal] = useState<string | null>(null);
+  const [player, setPlayer] = useState<HuskClipFile | null>(null);
   const [files, setFiles] = useState<HuskClipFile[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -64,8 +66,8 @@ export function ClipsView({ clips, scanning, scanStage, formatBytes, selection, 
     title: file.name,
     subtitle: `${file.isVideo ? 'Video' : 'Image'}${file.audioTracks.length ? ` · ${file.audioTracks.length} audio track${file.audioTracks.length === 1 ? '' : 's'}` : ''} · ${new Date(file.date).toLocaleString()}`,
     size: formatBytes(file.size),
-    onOpen: () => onShowPath(file.path),
-  })), [files, formatBytes, onShowPath]);
+    onOpen: () => setPlayer(file),
+  })), [files, formatBytes]);
 
   return <>
     <header className="page-header">
@@ -107,7 +109,9 @@ export function ClipsView({ clips, scanning, scanStage, formatBytes, selection, 
       selected={selection.has(active.folder)}
       onToggleSelected={() => onToggle(active.folder)}
       onAddFolder={() => { }}
-      onClose={() => setModal(null)}
+      onClose={() => { if (!player) setModal(null); }}
     />}
+
+    {player && <ClipPlayer key={player.path} file={player} onClose={() => setPlayer(null)} onShowPath={onShowPath} />}
   </>;
 }

@@ -1,6 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell } = require('electron');
 const { createSettingsStore } = require('./services/settings.cjs');
 const { listDrives } = require('./services/drives.cjs');
 const { findBackups, verifyBackup } = require('./services/backup-service.cjs');
@@ -13,13 +13,23 @@ const { defaultPaths } = require('./services/paths.cjs');
 const { createScanCache } = require('./services/scan-cache.cjs');
 const { backupGames } = require('./services/backup.cjs');
 const { readBackupDetail, restoreBackups } = require('./services/restore.cjs');
+const { createMediaHandler, createMediaAllowlist, mediaUrl } = require('./services/media.cjs');
+const { findFfmpeg, prepareAudioMix, prepareAudioTracks, downloadFfmpeg, exportTrim, saveFrame } = require('./services/ffmpeg.cjs');
 
 app.setName('Husk');
 app.setAppUserModelId('app.husk.desktop');
 
+// Media is served through a custom scheme so <video> gets byte ranges and the
+// renderer never needs a Node path or the file:// protocol.
+protocol.registerSchemesAsPrivileged([{
+  scheme: 'husk-media',
+  privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true, bypassCSP: true },
+}]);
+
 let mainWindow;
 let backupJob = null;
 let restoreJob = null;
+const mediaAllowlist = createMediaAllowlist();
 const settings = createSettingsStore(app.getPath('userData'), app.getPath('appData'));
 const scanCache = createScanCache(app.getPath('userData'));
 const art = createArtStore({
@@ -263,7 +273,108 @@ function registerIpc() {
   ipcMain.handle('husk:clips:files', async (event, folder) => {
     assertMainWindow(event);
     if (typeof folder !== 'string' || folder.length > 32760) throw new TypeError('Invalid clip folder');
-    return loadClipFiles(folder);
+    const found = await loadClipFiles(folder);
+    for (const file of found) {
+      mediaAllowlist.allow(file.path);
+      mediaAllowlist.allowMany(file.audioTracks);
+    }
+    return found;
+  });
+
+  ipcMain.handle('husk:clips:audio', async (event, payload) => {
+    assertMainWindow(event);
+    const video = payload && typeof payload.video === 'string' ? payload.video : '';
+    const sidecars = payload && Array.isArray(payload.sidecars)
+      ? payload.sidecars.filter((value) => typeof value === 'string' && value.length <= 32760)
+      : [];
+    if (!video || video.length > 32760) throw new TypeError('Invalid clip');
+    if (!mediaAllowlist.has(video)) throw new Error('Open the clip from the Clips page first.');
+    const exe = findFfmpeg({ appDir: path.dirname(app.getPath('exe')), appData: app.getPath('appData') });
+    if (!exe && sidecars.length === 0) {
+      return { ok: false, ffmpeg: false, trackCount: 0, tracks: [], error: 'ffmpeg is not installed.' };
+    }
+    const prepared = await prepareAudioTracks({
+      exe,
+      video,
+      sidecars,
+      cacheDirectory: path.join(app.getPath('appData'), 'Husk', 'clip-audio-cache'),
+    });
+    const tracks = [];
+    for (const track of prepared.tracks) {
+      mediaAllowlist.allow(track.path);
+      tracks.push({ url: mediaUrl(track.path), label: track.label, kind: track.kind, index: track.index });
+    }
+    return {
+      ok: prepared.ok,
+      ffmpeg: prepared.ffmpeg,
+      trackCount: prepared.trackCount,
+      tracks,
+      error: prepared.error || '',
+    };
+  });
+
+  ipcMain.handle('husk:ffmpeg:status', async (event) => {
+    assertMainWindow(event);
+    const found = findFfmpeg({ appDir: path.dirname(app.getPath('exe')), appData: app.getPath('appData') });
+    return { found: !!found, path: found || '' };
+  });
+
+  ipcMain.handle('husk:ffmpeg:download', async (event) => {
+    assertMainWindow(event);
+    return downloadFfmpeg({
+      appData: app.getPath('appData'),
+      onProgress: (progress) => sendEvent({ event: 'ffmpeg-progress', ...progress }),
+    });
+  });
+
+  ipcMain.handle('husk:clips:export', async (event, payload) => {
+    assertMainWindow(event);
+    const video = payload && typeof payload.video === 'string' ? payload.video : '';
+    const sidecars = payload && Array.isArray(payload.sidecars)
+      ? payload.sidecars.filter((value) => typeof value === 'string' && value.length <= 32760)
+      : [];
+    const mode = payload && payload.mode === 'frame' ? 'frame' : 'trim';
+    if (!video || video.length > 32760) throw new TypeError('Invalid clip');
+    if (!mediaAllowlist.has(video)) throw new Error('Open the clip from the Clips page first.');
+    const exe = findFfmpeg({ appDir: path.dirname(app.getPath('exe')), appData: app.getPath('appData') });
+    if (!exe) return { ok: false, cancelled: false, path: '', output: 'ffmpeg is not installed.' };
+
+    if (mode === 'frame') {
+      const position = Math.max(0, Number(payload.position) || 0);
+      const destination = path.join(path.dirname(video), `${path.basename(video, path.extname(video))} frame ${position.toFixed(1)}s.png`);
+      const result = await saveFrame(exe, { source: video, destination, position });
+      return { ok: result.ok, cancelled: false, path: result.ok ? destination : '', output: result.output };
+    }
+
+    const start = Math.max(0, Number(payload.start) || 0);
+    const end = Math.max(0, Number(payload.end) || 0);
+    if (!(end > start)) return { ok: false, cancelled: false, path: '', output: 'Set IN and OUT first. OUT must be after IN.' };
+    const baseName = `${path.basename(video, path.extname(video))} (trim).mp4`;
+    const choice = await dialog.showSaveDialog(mainWindow, {
+      title: 'Save trimmed clip',
+      defaultPath: path.join(path.dirname(video), baseName),
+      filters: [{ name: 'MP4 video', extensions: ['mp4'] }, { name: 'All files', extensions: ['*'] }],
+    });
+    if (choice.canceled || !choice.filePath) return { ok: false, cancelled: true, path: '', output: '' };
+    const volumes = Array.isArray(payload.volumes)
+      ? payload.volumes.map((value) => Number(value)).filter((value) => Number.isFinite(value))
+      : [];
+    const mix = await prepareAudioMix({
+      exe,
+      video,
+      sidecars,
+      volumes,
+      cacheDirectory: path.join(app.getPath('appData'), 'Husk', 'clip-audio-cache'),
+    });
+    const result = await exportTrim(exe, {
+      source: video,
+      destination: choice.filePath,
+      start,
+      length: end - start,
+      mixPath: mix.mixPath || '',
+      precise: payload.precise === true,
+    });
+    return { ok: result.ok, cancelled: false, path: result.ok ? choice.filePath : '', output: result.output };
   });
 
   ipcMain.handle('husk:path:size', async (event, target) => {
@@ -474,6 +585,7 @@ async function createWindow() {
 
 app.whenReady().then(async () => {
   await migrateLegacyAppData();
+  protocol.handle('husk-media', createMediaHandler((target) => mediaAllowlist.has(target)));
   registerIpc();
   await settings.load();
   await createWindow();

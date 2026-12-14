@@ -5,6 +5,10 @@ export const huskApi = {
   scanLibrary: (force?: boolean) => window.husk.scanLibrary(force),
   getArt: (request: HuskArtRequest) => window.husk.getArt(request),
   getClipFiles: (folder: string) => window.husk.getClipFiles(folder),
+  prepareClipAudio: (video: string, sidecars: string[]) => window.husk.prepareClipAudio(video, sidecars),
+  exportClip: (payload: HuskClipExportRequest) => window.husk.exportClip(payload),
+  getFfmpegStatus: () => window.husk.getFfmpegStatus(),
+  downloadFfmpeg: () => window.husk.downloadFfmpeg(),
   measurePath: (folder: string) => window.husk.measurePath(folder),
   chooseFolder: (title?: string) => window.husk.chooseFolder(title),
   addLibraryFolder: (kind: HuskLibraryFolderKind, folder: string) => window.husk.addLibraryFolder(kind, folder),
@@ -21,3 +25,7 @@ export const huskApi = {
   openPath: (value: string) => window.husk.openPath(value),
   showPath: (value: string) => window.husk.showPath(value),
 };
+
+export function clipMediaUrl(value: string) {
+  return `husk-media://local/${encodeURIComponent(value)}`;
+}

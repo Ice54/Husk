@@ -225,6 +225,39 @@ declare global {
     };
   }
 
+  interface HuskClipAudioTrack {
+    url: string;
+    label: string;
+    kind: 'embedded' | 'sidecar';
+    index: number;
+  }
+
+  interface HuskClipAudio {
+    ok: boolean;
+    ffmpeg: boolean;
+    trackCount: number;
+    tracks: HuskClipAudioTrack[];
+    error: string;
+  }
+
+  interface HuskClipExportRequest {
+    video: string;
+    sidecars: string[];
+    mode: 'trim' | 'frame';
+    start?: number;
+    end?: number;
+    position?: number;
+    precise?: boolean;
+    volumes?: number[];
+  }
+
+  interface HuskClipExportResult {
+    ok: boolean;
+    cancelled: boolean;
+    path: string;
+    output: string;
+  }
+
   interface Window {
     husk: {
       getState(): Promise<{ name: string; version: string; platform: string; settings: HuskSettings }>;
@@ -233,6 +266,10 @@ declare global {
       scanLibrary(force?: boolean): Promise<HuskScanResult>;
       getArt(request: HuskArtRequest): Promise<string | null>;
       getClipFiles(folder: string): Promise<HuskClipFile[]>;
+      prepareClipAudio(video: string, sidecars: string[]): Promise<HuskClipAudio>;
+      exportClip(payload: HuskClipExportRequest): Promise<HuskClipExportResult>;
+      getFfmpegStatus(): Promise<{ found: boolean; path: string }>;
+      downloadFfmpeg(): Promise<{ ok: boolean; path: string; error: string }>;
       measurePath(folder: string): Promise<number>;
       chooseFolder(title?: string): Promise<string | null>;
       addLibraryFolder(kind: HuskLibraryFolderKind, folder: string): Promise<HuskSettings['folders']>;
