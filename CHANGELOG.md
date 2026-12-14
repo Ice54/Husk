@@ -28,7 +28,8 @@
 - **Backup/restore job controls**: pause/resume/cancel wired through Electron IPC and shared job control; backup/restore services honor checkpoints so long copies can pause.
 - **Activity page**: local activity log (app data logs) with refresh/clear/open log folder; backup/restore/job events are recorded.
 - **Settings page**: save/clear SteamGridDB key, clear cached art, add/remove library folders (games/emulators/ROMs/clips), open Husk data folder.
-- **Clip delete**: delete a clip and its sidecar (.json/.txt) files from the player (confirmation required; blocked while backup/restore is running; path constrained to selected clip folder).
+- **Clip delete**: move a clip and its sidecar (.json/.txt) files to the Recycle Bin from the player (confirmation required; blocked while backup/restore is running; path constrained to selected clip folder).
+- **Library watcher**: desktop watches scanned library roots and notifies the UI when folders change so new installs/clips can be picked up by rescan.
 
 ### Verified
 - `npm test` (47 passing, includes job-control test), `npm run typecheck`, `npm run build`.

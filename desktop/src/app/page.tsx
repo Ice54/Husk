@@ -119,6 +119,8 @@ export default function Home() {
       if (event.job === 'restore') { setRestoring(!!event.running); setRestorePaused(!!event.paused); }
     } else if (event.event === 'log') {
       setActivity((current) => [...current.slice(-400), String(event.line || event.message || '')]);
+    } else if (event.event === 'library-changed') {
+      setMessage('Library folders changed. Rescan to pick up new items.');
     }
   }), []);
 
@@ -396,7 +398,7 @@ export default function Home() {
 
     <section className="content">
       {page === 'home' ? <>
-        <header className="page-header"><div><div className="eyebrow">YOUR LOCAL LIBRARY</div><h1>Home</h1><p>Keep games, saves, emulators, ROMs, and recordings safe in one place.</p></div><span className="version-pill">Next.js migration preview</span></header>
+        <header className="page-header"><div><div className="eyebrow">YOUR LOCAL LIBRARY</div><h1>Home</h1><p>Keep games, saves, emulators, ROMs, and recordings safe in one place.</p></div><span className="version-pill">Desktop app</span></header>
         <section className="hero card">
           <div className="hero-copy"><span className="status-pill"><i />{destination ? 'Destination selected' : 'Setup required'}</span><h2>{destination ? 'Your backup destination is ready' : 'Choose where backups should live'}</h2><p>{destination || 'Select an internal drive, external disk, or network folder.'}</p></div>
           <button className="button primary" onClick={chooseDestination} disabled={busy}>{destination ? 'Change folder' : 'Choose folder'}</button>

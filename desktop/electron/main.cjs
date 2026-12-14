@@ -1,4 +1,5 @@
 const fs = require('node:fs/promises');
+const fsSync = require('node:fs');
 const path = require('node:path');
 const { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell } = require('electron');
 const { createSettingsStore } = require('./services/settings.cjs');
@@ -31,6 +32,8 @@ protocol.registerSchemesAsPrivileged([{
 let mainWindow;
 let backupJob = null;
 let restoreJob = null;
+let scanWatchers = [];
+let scanWatchTimer = null;
 const mediaAllowlist = createMediaAllowlist();
 const settings = createSettingsStore(app.getPath('userData'), app.getPath('appData'));
 const scanCache = createScanCache(app.getPath('userData'));
@@ -62,6 +65,31 @@ function logLine(message) {
   const line = appLog.add(message);
   sendEvent({ event: 'log', line });
   return line;
+}
+
+function disposeScanWatchers() {
+  for (const watcher of scanWatchers) { try { watcher.close(); } catch { /* ignore */ } }
+  scanWatchers = [];
+  if (scanWatchTimer) { clearTimeout(scanWatchTimer); scanWatchTimer = null; }
+}
+
+function updateScanWatchers(paths) {
+  disposeScanWatchers();
+  const unique = Array.from(new Set((Array.isArray(paths) ? paths : []).filter((value) => typeof value === 'string' && value.trim()).map((value) => path.resolve(value))));
+  for (const dir of unique.slice(0, 200)) {
+    try {
+      const watcher = fsSync.watch(dir, { persistent: false }, () => {
+        if (scanWatchTimer) clearTimeout(scanWatchTimer);
+        scanWatchTimer = setTimeout(() => {
+          scanWatchTimer = null;
+          sendEvent({ event: 'library-changed' });
+          logLine('Library folders changed. Rescan to pick up new items.');
+        }, 1500);
+      });
+      watcher.on('error', () => {});
+      scanWatchers.push(watcher);
+    } catch { /* ignore inaccessible watch path */ }
+  }
 }
 
 function assertMainWindow(event) {
@@ -246,6 +274,7 @@ function registerIpc() {
     if (!force) {
       const cached = await scanCache.load(fingerprint);
       if (cached) {
+        updateScanWatchers(cached.watchPaths || []);
         return {
           games: cached.games || [], emulators: cached.emulators || [], roms: cached.roms || [], clips: cached.clips || [],
           notes: cached.notes || [], watchPaths: cached.watchPaths || [], steamRoot: cached.steamRoot || '',
@@ -274,6 +303,7 @@ function registerIpc() {
 
     const result = { games: gameResult.games, emulators, roms, clips, notes: gameResult.notes, watchPaths: gameResult.watchPaths, steamRoot: gameResult.steamRoot };
     const savedCache = await scanCache.save(fingerprint, signature, result);
+    updateScanWatchers(result.watchPaths);
     sendEvent({ event: 'scan-progress', stage: `Found ${result.games.length} game(s), ${emulators.length} emulator(s), ${roms.length} ROM(s), ${clips.length} clip group(s).`, done: true });
     return { ...result, cached: false, scannedAt: savedCache.savedUtc };
   });
@@ -650,11 +680,12 @@ function registerIpc() {
       const sidecar = fileResolved + suffix;
       try { await fs.access(sidecar); sidecars.push(sidecar); } catch { }
     }
-    await fs.rm(fileResolved, { force: false });
-    for (const sidecar of sidecars) await fs.rm(sidecar, { force: true });
-    logLine(`Deleted clip: ${path.basename(fileResolved)}`);
+    await shell.trashItem(fileResolved);
+    for (const sidecar of sidecars) { try { await shell.trashItem(sidecar); } catch { /* sidecar may be gone */ } }
+    logLine(`Moved clip to Recycle Bin: ${path.basename(fileResolved)}`);
     return { ok: true, deleted: [fileResolved, ...sidecars] };
   });
+}
 
 async function createWindow() {
   mainWindow = new BrowserWindow({
@@ -702,4 +733,4 @@ app.whenReady().then(async () => {
   app.quit();
 });
 
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('window-all-closed', () => { disposeScanWatchers(); if (process.platform !== 'darwin') app.quit(); });
