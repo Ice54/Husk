@@ -137,6 +137,7 @@ class RestoreContext {
     this.skipped = 0;
     this.totalBytes = totalBytes;
     this.isCancelled = options.isCancelled || (() => false);
+    this.checkpoint = options.checkpoint || null;
     this.onProgress = options.onProgress || (() => { });
     this.onLog = options.onLog || (() => { });
     this.lastReport = 0;
@@ -176,6 +177,7 @@ async function safetyCopy(context, source, safetyRoot, name, index) {
   context.log(`  Saving a safety copy of current data -> ${destination}`);
   await copyTree(source, destination, {
     isCancelled: context.isCancelled,
+    checkpoint: context.checkpoint,
     skipped: 0,
     copiedBytes: 0,
     copiedFiles: 0,
@@ -383,6 +385,7 @@ async function restoreRoms(detail, options, context) {
       continue;
     }
     try {
+      if (context.checkpoint) await context.checkpoint();
       await fs.mkdir(path.dirname(destination), { recursive: true });
       const stat = await fs.stat(source);
       await fs.copyFile(source, destination);

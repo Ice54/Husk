@@ -15,15 +15,23 @@ export const huskApi = {
   removeLibraryFolder: (kind: HuskLibraryFolderKind, folder: string) => window.husk.removeLibraryFolder(kind, folder),
   startBackup: (payload: HuskBackupRequest) => window.husk.startBackup(payload),
   cancelBackup: () => window.husk.cancelBackup(),
+  pauseBackup: (value: boolean) => window.husk.pauseBackup(value),
   verifyBackup: (directory: string) => window.husk.verifyBackup(directory),
   getBackupDetail: (directory: string) => window.husk.getBackupDetail(directory),
   startRestore: (payload: HuskRestoreRequest) => window.husk.startRestore(payload),
   cancelRestore: () => window.husk.cancelRestore(),
+  pauseRestore: (value: boolean) => window.husk.pauseRestore(value),
   chooseDestination: () => window.husk.chooseDestination(),
   onEvent: (callback: (message: { event: string; directory?: string; [key: string]: unknown }) => void) => window.husk.onEvent(callback),
   setDestination: (value: string) => window.husk.setDestination(value),
   openPath: (value: string) => window.husk.openPath(value),
   showPath: (value: string) => window.husk.showPath(value),
+  getLog: () => window.husk.getLog(),
+  clearLog: () => window.husk.clearLog(),
+  saveGridKey: (key: string) => window.husk.saveGridKey(key),
+  clearArtCache: () => window.husk.clearArtCache(),
+  openDataFolder: () => window.husk.openDataFolder(),
+  deleteClip: (folder: string, file: string) => window.husk.deleteClip({ folder, file }),
 };
 
 export function clipMediaUrl(value: string) {

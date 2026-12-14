@@ -47,6 +47,10 @@ export default function Home() {
   const [restoreReport, setRestoreReport] = useState('');
   const [restoreProgress, setRestoreProgress] = useState({ restoredBytes: 0, totalBytes: 0, restoredFiles: 0 });
   const [restoreLog, setRestoreLog] = useState<string[]>([]);
+  const [backupPaused, setBackupPaused] = useState(false);
+  const [restorePaused, setRestorePaused] = useState(false);
+  const [activity, setActivity] = useState<string[]>([]);
+  const [logPath, setLogPath] = useState('');
   const [library, setLibrary] = useState<HuskScanResult | null>(null);
   const [libraryLoaded, setLibraryLoaded] = useState(false);
   const [scanStage, setScanStage] = useState('');
@@ -92,22 +96,29 @@ export default function Home() {
       setScanStage(String(event.stage || ''));
     } else if (event.event === 'backup-progress') {
       if (event.status) setBackupStatus(String(event.status));
+      setBackupPaused(!!event.paused);
       setBackupProgress({
         copiedBytes: Number(event.copiedBytes || 0),
         totalBytes: Number(event.totalBytes || 0),
         copiedFiles: Number(event.copiedFiles || 0),
       });
     } else if (event.event === 'backup-log') {
-      setBackupLog((current) => [...current.slice(-80), String(event.message || '')]);
+      setBackupLog((current) => [...current.slice(-120), String(event.message || '')]);
     } else if (event.event === 'restore-progress') {
       if (event.status) setRestoreStatus(String(event.status));
+      setRestorePaused(!!event.paused);
       setRestoreProgress({
         restoredBytes: Number(event.copiedBytes || 0),
         totalBytes: Number(event.totalBytes || 0),
         restoredFiles: Number(event.copiedFiles || 0),
       });
     } else if (event.event === 'restore-log') {
-      setRestoreLog((current) => [...current.slice(-80), String(event.message || '')]);
+      setRestoreLog((current) => [...current.slice(-120), String(event.message || '')]);
+    } else if (event.event === 'job-state') {
+      if (event.job === 'backup') { setBackingUp(!!event.running); setBackupPaused(!!event.paused); }
+      if (event.job === 'restore') { setRestoring(!!event.running); setRestorePaused(!!event.paused); }
+    } else if (event.event === 'log') {
+      setActivity((current) => [...current.slice(-400), String(event.line || event.message || '')]);
     }
   }), []);
 
@@ -122,6 +133,11 @@ export default function Home() {
     if (page !== 'library' && page !== 'backup' && page !== 'clips') return;
     if (!libraryLoaded) runScan(false);
   }, [page, libraryLoaded]);
+
+  useEffect(() => {
+    if (page !== 'activity') return;
+    huskApi.getLog().then((res) => { setActivity(res.lines); setLogPath(res.path); }).catch(() => {});
+  }, [page]);
 
   async function runScan(force: boolean) {
     setScanning(true);
@@ -447,14 +463,9 @@ export default function Home() {
         </div>
         {backingUp && <div className="progress-panel card">
           <div className="meter"><i style={{ width: `${backupProgress.totalBytes > 0 ? Math.min(100, (backupProgress.copiedBytes / backupProgress.totalBytes) * 100) : 0}%` }} /></div>
-          <div className="progress-copy"><strong>{backupStatus || 'Working…'}</strong><span>{formatBytes(backupProgress.copiedBytes)} of {formatBytes(backupProgress.totalBytes)} · {backupProgress.copiedFiles} files</span></div>
-          <button className="button secondary" onClick={() => { void huskApi.cancelBackup(); }}>Cancel</button>
+          <div className="progress-copy"><strong>{backupPaused ? 'Paused' : (backupStatus || 'Working…')}</strong><span>{formatBytes(backupProgress.copiedBytes)} of {formatBytes(backupProgress.totalBytes)} • {backupProgress.copiedFiles} files</span></div>
+          <div className="actions"><button className="button secondary" onClick={() => { void huskApi.pauseBackup(!backupPaused); }}>{backupPaused ? 'Resume' : 'Pause'}</button><button className="button secondary" onClick={() => { void huskApi.cancelBackup(); }}>Cancel</button></div>
         </div>}
-        <section className="section-head"><div><h2>Select games</h2><p>{games.length} game(s) found · tick covers in the Library, or use the buttons here.</p></div><div className="button-row">
-          <button className="button secondary" onClick={() => setSelection((current) => ({ ...current, games: new Set(games.map((game) => game.installPath)) }))} disabled={backingUp || games.length === 0}>Select all</button>
-          <button className="button secondary" onClick={() => setSelection((current) => ({ ...current, games: new Set() }))} disabled={backingUp || selection.games.size === 0}>Clear</button>
-        </div></section>
-        <BackupPicker games={games} selected={selection.games} disabled={backingUp} formatBytes={formatBytes} onToggle={(installPath) => toggleItem('games', installPath)} />
         {backupLog.length > 0 && <pre className="backup-log">{backupLog.slice(-14).join('\n')}</pre>}
       </> : page === 'restore' ? <>
         <header className="page-header"><div><div className="eyebrow">PUT DATA BACK</div><h1>Restore</h1><p>Restore selected backups to their original places, or copy them into another folder.</p></div></header>
@@ -482,11 +493,9 @@ export default function Home() {
         {verifyProgress && <div className="progress-line">{verifyProgress}</div>}
         {restoring && <div className="progress-panel card">
           <div className="meter"><i style={{ width: `${restoreProgress.totalBytes > 0 ? Math.min(100, (restoreProgress.restoredBytes / restoreProgress.totalBytes) * 100) : 0}%` }} /></div>
-          <div className="progress-copy"><strong>{restoreStatus || 'Working…'}</strong><span>{formatBytes(restoreProgress.restoredBytes)} of {formatBytes(restoreProgress.totalBytes)} · {restoreProgress.restoredFiles} files</span></div>
-          <button className="button secondary" onClick={() => { void huskApi.cancelRestore(); }}>Cancel</button>
+          <div className="progress-copy"><strong>{restorePaused ? 'Paused' : (restoreStatus || 'Working…')}</strong><span>{formatBytes(restoreProgress.restoredBytes)} of {formatBytes(restoreProgress.totalBytes)} • {restoreProgress.restoredFiles} files</span></div>
+          <div className="actions"><button className="button secondary" onClick={() => { void huskApi.pauseRestore(!restorePaused); }}>{restorePaused ? 'Resume' : 'Pause'}</button><button className="button secondary" onClick={() => { void huskApi.cancelRestore(); }}>Cancel</button></div>
         </div>}
-        <BackupList backups={backups} selected={selectedBackups} verification={verification} verifying={verifying || restoring} formatBytes={formatBytes} onToggle={toggleBackup} />
-        {restoreReport && <div className="restore-report card"><strong>Restore finished</strong><span>{restoreReport}</span></div>}
         {restoreLog.length > 0 && <pre className="backup-log">{restoreLog.slice(-14).join('\n')}</pre>}
         <div className="notice"><strong>Overwrite and safety</strong><span>Files already in the destination are replaced by the backup copies. With safety copies on, existing saves and emulator settings are copied to Documents\Husk Restore Safety first. Verification compares per-file sizes, not file hashes.</span></div>
       </> : <>

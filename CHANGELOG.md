@@ -21,3 +21,17 @@
 - Settings UI (SteamGridDB key/folder management), Activity/log UI, backup pause/low-priority I/O/resume.
 - Real end-to-end restore/backup validation on large owner libraries (restore engine is ported and unit/smoke tested, but not run against large real backups).
 - Full “entire project” parity is not complete; the C# (`build.bat`) app remains the feature-complete fallback.
+
+## 2026-12-14 (desktop port completion pass)
+
+### Added
+- **Backup/restore job controls**: pause/resume/cancel wired through Electron IPC and shared job control; backup/restore services honor checkpoints so long copies can pause.
+- **Activity page**: local activity log (app data logs) with refresh/clear/open log folder; backup/restore/job events are recorded.
+- **Settings page**: save/clear SteamGridDB key, clear cached art, add/remove library folders (games/emulators/ROMs/clips), open Husk data folder.
+- **Clip delete**: delete a clip and its sidecar (.json/.txt) files from the player (confirmation required; blocked while backup/restore is running; path constrained to selected clip folder).
+
+### Verified
+- `npm test` (47 passing, includes job-control test), `npm run typecheck`, `npm run build`.
+
+### Still requires real validation
+- Real end-to-end backup + restore on owner data (large Steam/Epic game, emulator, ROM, clip folder) and packaged-app smoke for this slice.

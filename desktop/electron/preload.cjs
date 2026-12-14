@@ -17,14 +17,22 @@ contextBridge.exposeInMainWorld('husk', Object.freeze({
   removeLibraryFolder: (kind, folder) => ipcRenderer.invoke('husk:folders:remove', { kind, folder }),
   startBackup: (payload) => ipcRenderer.invoke('husk:backup:start', payload),
   cancelBackup: () => ipcRenderer.invoke('husk:backup:cancel'),
+  pauseBackup: (value) => ipcRenderer.invoke('husk:backup:pause', value),
   verifyBackup: (directory) => ipcRenderer.invoke('husk:backups:verify', directory),
   getBackupDetail: (directory) => ipcRenderer.invoke('husk:backups:detail', directory),
   startRestore: (payload) => ipcRenderer.invoke('husk:restore:start', payload),
   cancelRestore: () => ipcRenderer.invoke('husk:restore:cancel'),
+  pauseRestore: (value) => ipcRenderer.invoke('husk:restore:pause', value),
   chooseDestination: () => ipcRenderer.invoke('husk:destination:choose'),
   setDestination: (value) => ipcRenderer.invoke('husk:destination:set', value),
   openPath: (value) => ipcRenderer.invoke('husk:path:open', value),
   showPath: (value) => ipcRenderer.invoke('husk:path:reveal', value),
+  getLog: () => ipcRenderer.invoke('husk:log:get'),
+  clearLog: () => ipcRenderer.invoke('husk:log:clear'),
+  saveGridKey: (key) => ipcRenderer.invoke('husk:settings:saveKey', key),
+  clearArtCache: () => ipcRenderer.invoke('husk:settings:clearArt'),
+  openDataFolder: () => ipcRenderer.invoke('husk:settings:openData'),
+  deleteClip: (payload) => ipcRenderer.invoke('husk:clips:delete', payload),
   onEvent(callback) {
     if (typeof callback !== 'function') return () => {};
     const handler = (_event, message) => callback(message);

@@ -112,6 +112,14 @@ export function ClipsView({ clips, scanning, scanStage, formatBytes, selection, 
       onClose={() => { if (!player) setModal(null); }}
     />}
 
-    {player && <ClipPlayer key={player.path} file={player} onClose={() => setPlayer(null)} onShowPath={onShowPath} />}
+    {player && <ClipPlayer key={player.path} file={player} onClose={() => setPlayer(null)} onShowPath={onShowPath} onDelete={async (file: HuskClipFile) => {
+      try {
+        await huskApi.deleteClip(active?.folder || '', file.path);
+        setFiles((current) => current.filter((item) => item.path !== file.path));
+        setPlayer(null);
+        onMessage(`Deleted ${file.name}.`);
+        onRescan();
+      } catch (error) { onMessage(error instanceof Error ? error.message : 'Could not delete clip.'); }
+    }} />}
   </>;
 }

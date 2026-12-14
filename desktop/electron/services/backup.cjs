@@ -86,10 +86,12 @@ async function copyTree(source, destination, context, exclude) {
   const stack = [{ source, destination }];
   while (stack.length) {
     if (context.isCancelled()) throw new CancelledError();
+    if (context.checkpoint) await context.checkpoint();
     const current = stack.pop();
     const entries = await fs.readdir(current.source, { withFileTypes: true });
     for (const entry of entries) {
       if (context.isCancelled()) throw new CancelledError();
+      if (context.checkpoint) await context.checkpoint();
       if (entry.name.toLowerCase().endsWith('.gvpart')) { context.skipped++; continue; }
       if (excluded && excluded.has(entry.name.toLowerCase())) { context.skipped++; continue; }
       const from = path.join(current.source, entry.name);
@@ -114,6 +116,7 @@ async function copyTree(source, destination, context, exclude) {
 
 async function copyFileInto(context, source, destination) {
   if (context.isCancelled()) throw new CancelledError();
+  if (context.checkpoint) await context.checkpoint();
   let stat;
   try { stat = await fs.lstat(source); } catch { return false; }
   if (!stat.isFile() || stat.isSymbolicLink()) return false;
@@ -465,6 +468,7 @@ async function backupGames(options) {
     copiedFiles: 0,
     skipped: 0,
     isCancelled,
+    checkpoint: options.checkpoint || null,
     report() {
       const now = Date.now();
       if (now - lastReport < 250 && context.copiedBytes !== totalBytes) return;

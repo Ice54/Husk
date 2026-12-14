@@ -11,10 +11,11 @@ function formatTime(value: number) {
   return `${String(minutes).padStart(2, '0')}:${seconds}`;
 }
 
-export function ClipPlayer({ file, onClose, onShowPath }: {
+export function ClipPlayer({ file, onClose, onShowPath, onDelete }: {
   file: HuskClipFile;
   onClose: () => void;
   onShowPath: (value: string) => void;
+  onDelete?: (file: HuskClipFile) => Promise<void> | void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const trackRefs = useRef<Array<HTMLAudioElement | null>>([]);
@@ -275,7 +276,7 @@ export function ClipPlayer({ file, onClose, onShowPath }: {
 
       <footer className="clip-player-foot">
         <span>{audioBusy ? 'Checking audio tracks...' : status || (tracks > 1 ? 'Separate audio tracks can be balanced with the sliders.' : 'Local file playback. Nothing is uploaded.')}</span>
-        <button type="button" className="button secondary small" onClick={() => onShowPath(file.path)}>Show in folder</button>
+        <div className="actions"><button type="button" className="button secondary small" onClick={() => onShowPath(file.path)}>Show in folder</button>{onDelete && <button type="button" className="button secondary small" onClick={() => { if (confirm('Delete this clip and its sidecar files? This cannot be undone.')) void onDelete(file); }}>Delete</button>}</div>
       </footer>
     </div>
   </div>;

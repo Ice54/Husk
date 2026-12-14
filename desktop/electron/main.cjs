@@ -15,6 +15,8 @@ const { backupGames } = require('./services/backup.cjs');
 const { readBackupDetail, restoreBackups } = require('./services/restore.cjs');
 const { createMediaHandler, createMediaAllowlist, mediaUrl } = require('./services/media.cjs');
 const { findFfmpeg, prepareAudioMix, prepareAudioTracks, downloadFfmpeg, exportTrim, saveFrame } = require('./services/ffmpeg.cjs');
+const { createJobControl } = require('./services/job-control.cjs');
+const { createAppLog } = require('./services/app-log.cjs');
 
 app.setName('Husk');
 app.setAppUserModelId('app.husk.desktop');
@@ -32,6 +34,8 @@ let restoreJob = null;
 const mediaAllowlist = createMediaAllowlist();
 const settings = createSettingsStore(app.getPath('userData'), app.getPath('appData'));
 const scanCache = createScanCache(app.getPath('userData'));
+const appLog = createAppLog(app.getPath('userData'));
+appLog.add('Husk desktop started.');
 const art = createArtStore({
   directory: artDirectory(app.getPath('appData')),
   getIcon: async (file) => {
@@ -52,6 +56,12 @@ const art = createArtStore({
 
 function sendEvent(message) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('husk:event', message);
+}
+
+function logLine(message) {
+  const line = appLog.add(message);
+  sendEvent({ event: 'log', line });
+  return line;
 }
 
 function assertMainWindow(event) {
@@ -89,6 +99,12 @@ function text(value, max) {
 
 function cleanPathList(value, max) {
   return Array.isArray(value) ? value.slice(0, max).map((item) => text(item, 32760).trim()).filter(Boolean) : [];
+}
+
+function isSameOrUnder(target, root) {
+  const a = path.resolve(target).toLowerCase();
+  const b = path.resolve(root).toLowerCase();
+  return a === b || a.startsWith(b + path.sep);
 }
 
 function validateEmulators(value) {
@@ -425,8 +441,10 @@ function registerIpc() {
     const clips = validateClips(input.clips);
     if (games.length + emulators.length + roms.length + clips.length === 0) throw new Error('Select at least one game, emulator, ROM, or clip folder to back up.');
     const selectedSaves = new Set(Array.isArray(input.selectedSaves) ? input.selectedSaves.filter((key) => typeof key === 'string') : []);
-    const job = { cancelled: false };
+    const job = createJobControl();
     backupJob = job;
+    logLine(`Backup started: ${games.length} game(s), ${emulators.length} emulator(s), ${roms.length} ROM(s), ${clips.length} clip folder(s).`);
+    sendEvent({ event: 'job-state', job: 'backup', running: true, paused: false });
     try {
       const result = await backupGames({
         destination: saved.destination,
@@ -437,25 +455,37 @@ function registerIpc() {
         includeGame: input.includeGame !== false,
         includeSaves: input.includeSaves !== false,
         selectedSaves: selectedSaves.size ? selectedSaves : null,
-        isCancelled: () => job.cancelled,
-        onProgress: (progress) => sendEvent({ event: 'backup-progress', ...progress }),
-        onLog: (message) => sendEvent({ event: 'backup-log', message }),
+        isCancelled: job.isCancelled,
+        checkpoint: job.checkpoint,
+        onProgress: (progress) => sendEvent({ event: 'backup-progress', ...progress, paused: job.paused }),
+        onLog: (message) => { const line = logLine(String(message)); sendEvent({ event: 'backup-log', message: line }); },
       });
       if (!result.cancelled && result.ok > 0) {
         saved.lastBackup = new Date().toLocaleString('sv-SE').slice(0, 16);
         saved.lastInfo = `${result.ok} item(s)`;
         await settings.save(saved);
       }
+      logLine(result.cancelled ? `Backup cancelled. ${result.ok} item(s) completed.` : `Backup finished. ${result.ok} item(s) copied.`);
       return result;
     } finally {
       backupJob = null;
+      sendEvent({ event: 'job-state', job: 'backup', running: false, paused: false });
     }
   });
 
   ipcMain.handle('husk:backup:cancel', async (event) => {
     assertMainWindow(event);
-    if (backupJob) backupJob.cancelled = true;
+    if (backupJob) { backupJob.cancel(); logLine('Backup cancelled by user.'); }
     return !!(backupJob && backupJob.cancelled);
+  });
+
+  ipcMain.handle('husk:backup:pause', async (event, value) => {
+    assertMainWindow(event);
+    if (!backupJob) return false;
+    backupJob.setPaused(value !== false);
+    logLine(backupJob.paused ? 'Backup paused.' : 'Backup resumed.');
+    sendEvent({ event: 'job-state', job: 'backup', running: true, paused: backupJob.paused });
+    return backupJob.paused;
   });
 
   ipcMain.handle('husk:backups:verify', async (event, directory) => {
@@ -489,11 +519,13 @@ function registerIpc() {
     if (!includePrimary && !includeData) throw new Error('Choose game files, save data, or both.');
     const stamp = new Date().toLocaleString('sv-SE').replace(' ', '_').replace(/:/g, '');
     const documents = app.getPath('documents');
-    const job = { cancelled: false };
+    const job = createJobControl();
     restoreJob = job;
+    logLine(`Restore started: ${directories.length} backup(s).`);
+    sendEvent({ event: 'job-state', job: 'restore', running: true, paused: false });
     try {
-      const currentSteam = await findSteamRoot().catch(() => '');
-      return await restoreBackups({
+      const currentSteam = await findSteamRoot();
+      const result = await restoreBackups({
         directories,
         custom,
         customDir,
@@ -503,19 +535,32 @@ function registerIpc() {
         safetyRoot: path.join(documents, 'Husk Restore Safety', stamp),
         documents,
         currentSteam: currentSteam || '',
-        isCancelled: () => job.cancelled,
-        onProgress: (progress) => sendEvent({ event: 'restore-progress', ...progress }),
-        onLog: (message) => sendEvent({ event: 'restore-log', message }),
+        isCancelled: job.isCancelled,
+        checkpoint: job.checkpoint,
+        onProgress: (progress) => sendEvent({ event: 'restore-progress', ...progress, paused: job.paused }),
+        onLog: (message) => { const line = logLine(String(message)); sendEvent({ event: 'restore-log', message: line }); },
       });
+      logLine(result.cancelled ? `Restore cancelled. ${result.ok} item(s) completed.` : `Restore finished. ${result.ok} item(s) restored.`);
+      return result;
     } finally {
       restoreJob = null;
+      sendEvent({ event: 'job-state', job: 'restore', running: false, paused: false });
     }
   });
 
   ipcMain.handle('husk:restore:cancel', async (event) => {
     assertMainWindow(event);
-    if (restoreJob) restoreJob.cancelled = true;
+    if (restoreJob) { restoreJob.cancel(); logLine('Restore cancelled by user.'); }
     return !!(restoreJob && restoreJob.cancelled);
+  });
+
+  ipcMain.handle('husk:restore:pause', async (event, value) => {
+    assertMainWindow(event);
+    if (!restoreJob) return false;
+    restoreJob.setPaused(value !== false);
+    logLine(restoreJob.paused ? 'Restore paused.' : 'Restore resumed.');
+    sendEvent({ event: 'job-state', job: 'restore', running: true, paused: restoreJob.paused });
+    return restoreJob.paused;
   });
 
   ipcMain.handle('husk:destination:choose', async (event) => {
@@ -547,7 +592,69 @@ function registerIpc() {
     if (typeof value !== 'string' || value.length > 32760) throw new TypeError('Invalid path');
     shell.showItemInFolder(path.resolve(value));
   });
-}
+
+  ipcMain.handle('husk:log:get', async (event) => {
+    assertMainWindow(event);
+    return { lines: appLog.tail(400), path: appLog.filePath() };
+  });
+
+  ipcMain.handle('husk:log:clear', async (event) => {
+    assertMainWindow(event);
+    appLog.clear();
+    logLine('Activity log cleared.');
+    return { lines: appLog.tail(400), path: appLog.filePath() };
+  });
+
+  ipcMain.handle('husk:settings:saveKey', async (event, key) => {
+    assertMainWindow(event);
+    const saved = await settings.load();
+    saved.gridKey = typeof key === 'string' ? key.trim().slice(0, 200) : '';
+    await settings.save(saved);
+    logLine(saved.gridKey ? 'SteamGridDB key saved.' : 'SteamGridDB key cleared.');
+    return saved;
+  });
+
+  ipcMain.handle('husk:settings:clearArt', async (event) => {
+    assertMainWindow(event);
+    const dir = artDirectory(app.getPath('appData'));
+    let removed = 0;
+    try {
+      for (const name of await fs.readdir(dir)) {
+        await fs.rm(path.join(dir, name), { force: true, recursive: true });
+        removed++;
+      }
+    } catch { /* no art dir */ }
+    logLine(`Cleared cached art (${removed} item(s)).`);
+    return { removed };
+  });
+
+  ipcMain.handle('husk:settings:openData', async (event) => {
+    assertMainWindow(event);
+    return shell.openPath(app.getPath('userData'));
+  });
+
+  ipcMain.handle('husk:clips:delete', async (event, payload) => {
+    assertMainWindow(event);
+    if (restoreJob || backupJob) throw new Error('Wait for the current job to finish before deleting clips.');
+    const folder = typeof (payload && payload.folder) === 'string' ? payload.folder : '';
+    const file = typeof (payload && payload.file) === 'string' ? payload.file : '';
+    if (!folder || !file) throw new TypeError('Invalid clip delete request');
+    const folderResolved = path.resolve(folder);
+    const fileResolved = path.resolve(file);
+    if (!isSameOrUnder(fileResolved, folderResolved)) throw new Error('That clip is not inside the selected folder.');
+    const ext = path.extname(fileResolved).toLowerCase();
+    const allowed = new Set(['.mp4','.mkv','.avi','.mov','.wmv','.webm','.m4v','.ts','.m2ts','.png','.jpg','.jpeg','.bmp','.gif','.webp']);
+    if (!allowed.has(ext)) throw new Error('Only clip/image files can be deleted.');
+    const sidecars = [];
+    for (const suffix of ['.json', '.txt']) {
+      const sidecar = fileResolved + suffix;
+      try { await fs.access(sidecar); sidecars.push(sidecar); } catch { }
+    }
+    await fs.rm(fileResolved, { force: false });
+    for (const sidecar of sidecars) await fs.rm(sidecar, { force: true });
+    logLine(`Deleted clip: ${path.basename(fileResolved)}`);
+    return { ok: true, deleted: [fileResolved, ...sidecars] };
+  });
 
 async function createWindow() {
   mainWindow = new BrowserWindow({

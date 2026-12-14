@@ -1,0 +1,3 @@
+export function ActivityView({ lines, logPath, onRefresh, onClear, onOpenLogFolder }: { lines: string[]; logPath: string; onRefresh: () => void; onClear: () => void; onOpenLogFolder: () => void }) {
+  return <div className="card"><div className="section-head"><div><h2>Activity</h2><p className="muted">Recent Husk actions and job logs. Stored locally at <code>{logPath || '...'}</code>.</p></div><div className="actions"><button className="button secondary" onClick={onRefresh}>Refresh</button><button className="button secondary" onClick={onOpenLogFolder}>Open log folder</button><button className="button secondary" onClick={onClear}>Clear</button></div></div><pre className="backup-log activity-log">{lines.length ? lines.join('\n') : 'No activity yet.'}</pre></div>;
+}

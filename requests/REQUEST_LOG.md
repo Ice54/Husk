@@ -104,3 +104,11 @@ How it is used:
 - Status: In progress
 - Result / files changed: see W-006 (full legacy Library, Clips page, scanning/art, multi-kind backup) and W-007 (restore for games, emulators, ROMs and clips) in `WORK_LOG.md`
 - Follow-ups: Ice will give OpenCode the coordination prompt after its usage limit resets
+
+### R-011 — See what changed, finish what is left of the React/Node port, leave OpenCode a note
+- Date: 2026-12-13
+- Area: both (`desktop/`)
+- Request (Ice's words): "see what changed and finsih what is left and before ur token run out leave a note for open code so it knows wtf happened"
+- Status: In progress
+- Result / files changed: see W-008 in `WORK_LOG.md` (it is also the handoff note for OpenCode)
+- Follow-ups: OpenCode continues from W-008's "Still to do" list

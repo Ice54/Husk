@@ -276,14 +276,22 @@ declare global {
       removeLibraryFolder(kind: HuskLibraryFolderKind, folder: string): Promise<HuskSettings['folders']>;
       startBackup(payload: HuskBackupRequest): Promise<HuskBackupResult>;
       cancelBackup(): Promise<boolean>;
+      pauseBackup(value: boolean): Promise<boolean>;
       verifyBackup(directory: string): Promise<HuskVerifyResult>;
       getBackupDetail(directory: string): Promise<HuskBackupDetail>;
       startRestore(payload: HuskRestoreRequest): Promise<HuskRestoreResult>;
       cancelRestore(): Promise<boolean>;
+      pauseRestore(value: boolean): Promise<boolean>;
       chooseDestination(): Promise<string | null>;
       setDestination(value: string): Promise<string>;
       openPath(value: string): Promise<string>;
       showPath(value: string): Promise<void>;
+      getLog(): Promise<{ lines: string[]; path: string }>;
+      clearLog(): Promise<{ lines: string[]; path: string }>;
+      saveGridKey(key: string): Promise<HuskSettings>;
+      clearArtCache(): Promise<{ removed: number }>;
+      openDataFolder(): Promise<string>;
+      deleteClip(payload: { folder: string; file: string }): Promise<{ ok: boolean; deleted: string[] }>;
       onEvent(callback: (message: { event: string; [key: string]: unknown }) => void): () => void;
     };
   }
