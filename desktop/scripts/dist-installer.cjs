@@ -27,6 +27,17 @@ function findIscc() {
 }
 
 async function main() {
+  // Always rebuild the static renderer before packaging so the installer can
+  // never ship a stale desktop/out bundle.
+  console.log('Building Next.js renderer…');
+  await execFileSync(process.execPath, [require.resolve('next/dist/bin/next'), 'build'], {
+    cwd: project,
+    stdio: 'inherit',
+  });
+  if (!fs.existsSync(path.join(project, 'out', 'index.html'))) {
+    throw new Error('Next.js build did not produce desktop/out/index.html');
+  }
+
   // Package the portable Electron build into a fixed folder for the installer.
   await fsp.rm(portable, { recursive: true, force: true });
   await fsp.rm(path.join(releaseRoot, 'Husk-Setup.exe'), { force: true });

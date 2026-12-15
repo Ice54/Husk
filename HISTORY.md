@@ -152,6 +152,10 @@ Owner request **R-012**: "is it ported like can we delte the c++ build or whatev
 
 - **R-013 / W-012:** added this `HISTORY.md` timeline and linked it from the README and docs, so the story of what changed, what was needed, and what remains is in one place.
 
+### 7. UX fix and preferences batch (2026-12-15)
+
+- **R-014 / W-013:** fixed the reported desktop UX problems and added the requested features: `dist:installer` now builds a fresh Next.js export before packaging; real Activity and Settings views are wired in (removing stale C# migration copy, the “Desktop app” pill, the bottom “Local Node bridge connected…” status bar, the default File/Edit/View/Window menu, and the sidebar Administrator footer); frameless style-B window with integrated top-right minimize/maximize/close controls and draggable top edge; in-app notification center with toasts for backup/restore outcomes, new library items, admin-needed permission errors, updates, and scheduled runs; restart-as-administrator now waits for UAC/PowerShell and keeps Husk open on cancel/failure; Settings tabs for Preferences (Dark theme box, startup page, backup/restore defaults, confirmations, auto update check), Backup schedule (daily/weekly/biweekly/monthly/custom, per-type and per-item overrides, fresh latest copy per item, optional run-when-closed Windows Task Scheduler task), Library & art, System (FFmpeg, update check, admin explanation/restart, data & log folder), and in-app About. Also added `desktop/API.md` contract docs and boundary/contract tests so the frontend can be replaced independently of the backend.
+
 ---
 
 ## Architecture and design decisions (why things are the way they are)
@@ -194,6 +198,7 @@ Owner request **R-012**: "is it ported like can we delte the c++ build or whatev
 | R-011 | See what changed, finish the port, leave a handoff note | Done | W-008, W-010 |
 | R-012 | Make desktop the real build and delete the C# app | Done | W-011 |
 | R-013 | Write complete history/timeline of the project | Done | W-012 |
+| R-014 | Fix desktop UX problems; add schedule, notifications, preferences, updates, custom chrome, frontend/backend separation | Done | W-013 |
 
 Notes on older entries:
 - W-004 in `WORK_LOG.md` was written by Claude observing an earlier unlogged slice; later entries (W-006+) cover the same files from the OpenCode side.
@@ -206,7 +211,7 @@ Notes on older entries:
 
 ### Verified (in this repo, as recorded)
 
-- **`npm test`:** 52 tests passing at `5c79973`, covering settings migration, drives, backup discovery/verification, scanners (games/emulators/ROMs/clips), art cache keys, backup writing, restore for all four kinds, Steam/Epic restore details, scan cache, job control, media protocol, FFmpeg helpers, and Windows admin behavior — all using disposable temp folders.
+- **`npm test`:** 72 tests passing after R-014, covering settings migration, drives, backup discovery/verification, scanners (games/emulators/ROMs/clips), art cache keys, backup writing, restore for all four kinds, Steam/Epic restore details, scan cache, job control, media protocol, FFmpeg helpers, Windows admin relaunch/cancel/failure behavior, backup scheduler due calculations/overrides/persistence/Task Scheduler args, notification persistence, update version comparison/lookup, and frontend/backend boundary + IPC contract checks — all using disposable temp folders.
 - **TypeScript/build:** `npm run typecheck` and `npm run build` pass.
 - **Packaging:** `npm run dist:portable` and `npm run dist:installer` pass; installer compiled with Inno Setup 7.1.1 and silently installed into a temp folder with expected files and no WebView2 DLLs.
 - **Packaged-app smoke tests (CDP):** Library rendering/groups/modal/selection, Clips page, Settings/Activity/Backup/Restore pages, and real clip playback with two audio tracks and per-track sliders; frame capture produced a PNG.
@@ -229,7 +234,7 @@ Notes on older entries:
 2. Consider code signing the installer and executable.
 3. Real large-game (13–99 GB) restore validation.
 4. Resume/partial-file behavior and low-priority I/O for backup/restore are still open; pause/resume/cancel checkpoints exist.
-5. Additional reliability work: scan cache invalidation review, migration tests, disposable end-to-end comparison against recorded legacy layouts, inventory metadata-walk timing on large/slow NAS backups, restore conflict preview, dated save versions/retention, scheduled backups.
+5. Additional reliability work: scan cache invalidation review, migration tests, disposable end-to-end comparison against recorded legacy layouts, inventory metadata-walk timing on large/slow NAS backups, restore conflict preview, dated save versions/retention, real scheduled-task run verification on Windows.
 6. Keep `README.md`, `CONTRIBUTING.md`, `CLAUDE.md`, `CHANGELOG.md`, and this history consistent with actual behavior.
 
 ---

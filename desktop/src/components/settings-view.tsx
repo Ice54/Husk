@@ -1,35 +1,475 @@
-import { useState } from 'react';
+'use client';
 
-export function SettingsView({ settings, onSaveKey, onClearArt, onOpenData, onAddFolder, onRemoveFolder }: {
+import { useEffect, useState } from 'react';
+import { huskApi } from '@/lib/husk-api';
+
+type SettingsTab = 'preferences' | 'schedule' | 'library' | 'system' | 'about';
+
+const tabs: Array<{ id: SettingsTab; label: string }> = [
+  { id: 'preferences', label: 'Preferences' },
+  { id: 'schedule', label: 'Backup schedule' },
+  { id: 'library', label: 'Library & art' },
+  { id: 'system', label: 'System' },
+  { id: 'about', label: 'About' },
+];
+
+const pageOptions: Array<{ value: HuskPage | 'remember'; label: string }> = [
+  { value: 'remember', label: 'Remember last page' },
+  { value: 'home', label: 'Home' },
+  { value: 'library', label: 'Library' },
+  { value: 'clips', label: 'Clips' },
+  { value: 'backup', label: 'Backup' },
+  { value: 'restore', label: 'Restore' },
+  { value: 'activity', label: 'Activity' },
+  { value: 'settings', label: 'Settings' },
+];
+
+const frequencyLabels: Record<HuskScheduleFrequency, string> = {
+  daily: 'Every day',
+  weekly: 'Every week',
+  biweekly: 'Every 2 weeks',
+  monthly: 'Every month',
+  interval: 'Custom interval (days)',
+};
+
+const choiceOptions: Array<{ value: HuskScheduleChoice; label: string }> = [
+  { value: 'inherit', label: 'Use default' },
+  { value: 'off', label: 'Do not back up automatically' },
+  { value: 'daily', label: 'Daily' },
+  { value: 'weekly', label: 'Weekly' },
+  { value: 'biweekly', label: 'Every 2 weeks' },
+  { value: 'monthly', label: 'Monthly' },
+  { value: 'interval', label: 'Custom interval' },
+];
+
+const kinds: Array<{ kind: HuskLibraryFolderKind; label: string }> = [
+  { kind: 'games', label: 'Game folders' },
+  { kind: 'emulators', label: 'Emulator folders' },
+  { kind: 'roms', label: 'ROM folders' },
+  { kind: 'clips', label: 'Clip folders' },
+];
+
+const categoryLabels: Array<{ kind: HuskLibraryFolderKind; label: string }> = [
+  { kind: 'games', label: 'PC Games' },
+  { kind: 'emulators', label: 'Emulators' },
+  { kind: 'roms', label: 'ROMs' },
+  { kind: 'clips', label: 'Clips' },
+];
+
+const weekDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function formatWhen(value: string) {
+  if (!value) return 'Never';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+export function SettingsView({
+  settings,
+  admin,
+  appVersion,
+  appName,
+  onSettingsChange,
+  onSaveKey,
+  onClearArt,
+  onOpenData,
+  onAddFolder,
+  onRemoveFolder,
+  onRestartAdmin,
+}: {
   settings: HuskSettings | null;
+  admin: boolean;
+  appVersion: string;
+  appName: string;
+  onSettingsChange: (settings: HuskSettings) => void;
   onSaveKey: (key: string) => Promise<void> | void;
   onClearArt: () => Promise<void> | void;
   onOpenData: () => Promise<void> | void;
   onAddFolder: (kind: HuskLibraryFolderKind) => Promise<void> | void;
   onRemoveFolder: (kind: HuskLibraryFolderKind, folder: string) => Promise<void> | void;
+  onRestartAdmin: () => Promise<{ ok: boolean; error: string }>;
 }) {
+  const [tab, setTab] = useState<SettingsTab>('preferences');
   const [key, setKey] = useState(settings?.gridKey || '');
-  const kinds: Array<{ kind: HuskLibraryFolderKind; label: string }> = [
-    { kind: 'games', label: 'Game folders' },
-    { kind: 'emulators', label: 'Emulator folders' },
-    { kind: 'roms', label: 'ROM folders' },
-    { kind: 'clips', label: 'Clip folders' },
-  ];
-  return <div className="settings-grid">
-    <div className="card"><div className="section-head"><div><h2>Cover art</h2><p className="muted">SteamGridDB key is optional. Without it Husk uses Steam and libretro art where available. The key is stored locally in your Husk settings.</p></div></div>
-      <div className="field-row"><input className="text-input" value={key} onChange={(e) => setKey(e.target.value)} placeholder="SteamGridDB API key (optional)" /><button className="button" onClick={() => void onSaveKey(key)}>Save key</button><button className="button secondary" onClick={() => void onClearArt()}>Clear cached art</button></div>
-      <p className="muted" style={{marginTop:10}}>Current: {settings?.gridKey ? 'Key saved locally.' : 'No key saved.'}</p>
+  const [status, setStatus] = useState('');
+  const [busyPref, setBusyPref] = useState(false);
+
+  const [scheduleInfo, setScheduleInfo] = useState<HuskScheduleInfo | null>(null);
+  const [scheduleDraft, setScheduleDraft] = useState<HuskSchedule | null>(null);
+  const [loadingSchedule, setLoadingSchedule] = useState(false);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [runningSchedule, setRunningSchedule] = useState(false);
+  const [scheduleMessage, setScheduleMessage] = useState('');
+
+  const [ffmpeg, setFfmpeg] = useState<{ found: boolean; path: string } | null>(null);
+  const [ffmpegBusy, setFfmpegBusy] = useState(false);
+  const [ffmpegProgress, setFfmpegProgress] = useState('');
+  const [ffmpegMessage, setFfmpegMessage] = useState('');
+
+  const [updateResult, setUpdateResult] = useState<HuskUpdateResult | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+
+  const [adminBusy, setAdminBusy] = useState(false);
+  const [adminError, setAdminError] = useState('');
+
+  useEffect(() => { setKey(settings?.gridKey || ''); }, [settings?.gridKey]);
+
+  useEffect(() => {
+    if (tab !== 'system') return;
+    huskApi.getFfmpegStatus().then(setFfmpeg).catch(() => setFfmpeg({ found: false, path: '' }));
+  }, [tab]);
+
+  useEffect(() => {
+    if (tab !== 'schedule') return;
+    let live = true;
+    setLoadingSchedule(true);
+    huskApi.getScheduleInfo()
+      .then((info) => {
+        if (!live) return;
+        setScheduleInfo(info);
+        setScheduleDraft(info.schedule);
+      })
+      .catch((error: unknown) => { if (live) setScheduleMessage(error instanceof Error ? error.message : 'Could not load the schedule.'); })
+      .finally(() => { if (live) setLoadingSchedule(false); });
+    return () => { live = false; };
+  }, [tab]);
+
+  useEffect(() => {
+    if (tab !== 'system') return;
+    return huskApi.onEvent((message) => {
+      if (message.event !== 'ffmpeg-progress') return;
+      const received = Number(message.received || 0);
+      const total = Number(message.total || 0);
+      setFfmpegProgress(total > 0
+        ? `${(received / 1024 / 1024).toFixed(1)} MB of ${(total / 1024 / 1024).toFixed(1)} MB (${Math.round((received / total) * 100)}%)`
+        : `${(received / 1024 / 1024).toFixed(1)} MB downloaded`);
+    });
+  }, [tab]);
+
+  const prefs = settings?.preferences;
+
+  async function updatePrefs(patch: Partial<HuskPreferences>, message = 'Preferences saved.') {
+    setBusyPref(true);
+    setStatus('');
+    try {
+      const updated = await huskApi.updatePreferences(patch);
+      onSettingsChange(updated);
+      setStatus(message);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'Could not save preferences.');
+    } finally {
+      setBusyPref(false);
+    }
+  }
+
+  function patchSchedule(patch: Partial<HuskSchedule>) {
+    setScheduleDraft((current) => current ? { ...current, ...patch } : current);
+  }
+
+  function patchCategory(kind: HuskLibraryFolderKind, value: HuskScheduleChoice) {
+    setScheduleDraft((current) => current ? { ...current, categories: { ...current.categories, [kind]: value } } : current);
+  }
+
+  function patchOverride(itemKey: string, value: HuskScheduleChoice) {
+    setScheduleDraft((current) => {
+      if (!current) return current;
+      const overrides = { ...current.overrides };
+      if (value === 'inherit') delete overrides[itemKey]; else overrides[itemKey] = value;
+      return { ...current, overrides };
+    });
+  }
+
+  async function saveSchedule() {
+    if (!scheduleDraft) return;
+    setSavingSchedule(true);
+    setScheduleMessage('');
+    try {
+      const result = await huskApi.saveSchedule(scheduleDraft);
+      setScheduleDraft(result.schedule);
+      setScheduleInfo((current) => current ? { ...current, schedule: result.schedule, state: result.state, task: result.task } : current);
+      if (settings) onSettingsChange({ ...settings, schedule: result.schedule });
+      setScheduleMessage(result.task && !result.task.ok
+        ? `Schedule saved, but the Windows task could not be registered: ${result.task.error}`
+        : result.schedule.enabled
+          ? (result.schedule.runWhenClosed ? 'Schedule saved. Automatic backups will also run while Husk is closed.' : 'Schedule saved. Automatic backups run while Husk is open.')
+          : 'Automatic backups are turned off.');
+    } catch (error) {
+      setScheduleMessage(error instanceof Error ? error.message : 'Could not save the schedule.');
+    } finally {
+      setSavingSchedule(false);
+    }
+  }
+
+  async function runScheduleNow() {
+    setRunningSchedule(true);
+    setScheduleMessage('');
+    try {
+      const result = await huskApi.runScheduledBackupsNow();
+      setScheduleMessage(result.ran ? result.message : (result.message || 'Nothing was due.'));
+      const info = await huskApi.getScheduleInfo();
+      setScheduleInfo(info);
+      if (settings) onSettingsChange({ ...settings, schedule: info.schedule });
+    } catch (error) {
+      setScheduleMessage(error instanceof Error ? error.message : 'Could not run the automatic backup check.');
+    } finally {
+      setRunningSchedule(false);
+    }
+  }
+
+  async function downloadFfmpeg() {
+    setFfmpegBusy(true);
+    setFfmpegMessage('');
+    setFfmpegProgress('');
+    try {
+      const result = await huskApi.downloadFfmpeg();
+      setFfmpegMessage(result.ok ? 'FFmpeg is ready.' : (result.error || 'FFmpeg download failed.'));
+      const status = await huskApi.getFfmpegStatus();
+      setFfmpeg(status);
+    } catch (error) {
+      setFfmpegMessage(error instanceof Error ? error.message : 'FFmpeg download failed.');
+    } finally {
+      setFfmpegBusy(false);
+      setFfmpegProgress('');
+    }
+  }
+
+  async function checkUpdates() {
+    setCheckingUpdates(true);
+    try {
+      const result = await huskApi.checkForUpdates();
+      setUpdateResult(result);
+    } catch (error) {
+      setUpdateResult({ ok: false, currentVersion: appVersion, error: error instanceof Error ? error.message : 'Update check failed.' });
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }
+
+  async function restartAdmin() {
+    setAdminBusy(true);
+    setAdminError('');
+    try {
+      const result = await onRestartAdmin();
+      if (!result.ok) setAdminError(result.error || 'Administrator permission was not granted.');
+    } catch (error) {
+      setAdminError(error instanceof Error ? error.message : 'Could not restart as administrator.');
+    } finally {
+      setAdminBusy(false);
+    }
+  }
+
+  return <div className="settings-view">
+    <div className="tabs settings-tabs" role="tablist" aria-label="Settings sections">
+      {tabs.map((item) => <button
+        key={item.id}
+        type="button"
+        role="tab"
+        aria-selected={tab === item.id}
+        className={`tab ${tab === item.id ? 'on' : ''}`}
+        onClick={() => { setTab(item.id); setStatus(''); }}
+      >{item.label}</button>)}
     </div>
-    <div className="card"><div className="section-head"><div><h2>Library folders</h2><p className="muted">Add folders Husk should scan. Removing a folder only removes it from scanning.</p></div><button className="button secondary" onClick={() => void onOpenData()}>Open Husk data folder</button></div>
-      <div className="folder-groups">{kinds.map(({ kind, label }) => {
-        const items = settings?.folders?.[kind] || [];
-        return <div key={kind} className="folder-group"><div className="folder-group-head"><strong>{label}</strong><button className="button secondary small" onClick={() => void onAddFolder(kind)}>Add folder</button></div>
-          {items.length === 0 ? <p className="muted">No extra folders.</p> : <div className="folder-list">{items.map((folder) => <div key={folder} className="folder-row"><span title={folder}>{folder}</span><button className="button secondary small" onClick={() => void onRemoveFolder(kind, folder)}>Remove</button></div>)}</div>}
-        </div>;
-      })}</div>
-    </div>
-    <div className="card"><div className="section-head"><div><h2>About this build</h2><p className="muted">Desktop Next.js/Electron port. Backups remain local plain files compatible with legacy Husk/GameVault layouts. C# build remains the fallback until real end-to-end backup/restore validation is complete.</p></div></div>
-      <div className="meta-list"><div className="meta-row"><span>Data folder</span><code>{settings ? 'See “Open Husk data folder”' : '...'}</code></div><div className="meta-row"><span>Destination</span><code>{settings?.destination || 'Not set'}</code></div></div>
-    </div>
+
+    {tab === 'preferences' && <div className="settings-stack">
+      <div className="card settings-card">
+        <div className="section-head"><div><h2>Appearance</h2><p className="muted">Theme is stored locally. More themes can be added without changing the rest of the app.</p></div></div>
+        <div className="setting-row">
+          <div><strong>Theme</strong><span className="muted">Choose how Husk looks.</span></div>
+          <select className="sel" value={prefs?.theme || 'dark'} onChange={(event) => void updatePrefs({ theme: event.target.value as HuskPreferences['theme'] })} disabled={busyPref}>
+            <option value="dark">Dark (default)</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="card settings-card">
+        <div className="section-head"><div><h2>Startup & behavior</h2><p className="muted">Control what opens first and which confirmations appear.</p></div></div>
+        <div className="setting-row">
+          <div><strong>Startup page</strong><span className="muted">Page shown when Husk opens.</span></div>
+          <select className="sel" value={prefs?.startupPage || 'home'} onChange={(event) => void updatePrefs({ startupPage: event.target.value as HuskPreferences['startupPage'] })} disabled={busyPref}>
+            {pageOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </div>
+        <label className="setting-row check-setting">
+          <input type="checkbox" checked={prefs?.confirmRestore !== false} onChange={(event) => void updatePrefs({ confirmRestore: event.target.checked })} disabled={busyPref} />
+          <span><strong>Ask before restoring</strong><small className="muted">Show a confirmation before replacing files on the Restore page.</small></span>
+        </label>
+        <label className="setting-row check-setting">
+          <input type="checkbox" checked={prefs?.autoCheckUpdates !== false} onChange={(event) => void updatePrefs({ autoCheckUpdates: event.target.checked })} disabled={busyPref} />
+          <span><strong>Check for updates on launch</strong><small className="muted">Looks up the latest GitHub release and notifies you if a newer version exists.</small></span>
+        </label>
+      </div>
+
+      <div className="card settings-card">
+        <div className="section-head"><div><h2>Backup & restore defaults</h2><p className="muted">Initial choices when you open the Backup and Restore pages.</p></div></div>
+        <label className="setting-row check-setting">
+          <input type="checkbox" checked={prefs?.backupIncludeGame !== false} onChange={(event) => void updatePrefs({ backupIncludeGame: event.target.checked })} disabled={busyPref} />
+          <span><strong>Include game files by default</strong><small className="muted">Pre-tick game files in manual backups.</small></span>
+        </label>
+        <label className="setting-row check-setting">
+          <input type="checkbox" checked={prefs?.backupIncludeSaves !== false} onChange={(event) => void updatePrefs({ backupIncludeSaves: event.target.checked })} disabled={busyPref} />
+          <span><strong>Include save folders by default</strong><small className="muted">Pre-tick save data and emulator settings.</small></span>
+        </label>
+        <label className="setting-row check-setting">
+          <input type="checkbox" checked={prefs?.restoreSafety !== false} onChange={(event) => void updatePrefs({ restoreSafety: event.target.checked })} disabled={busyPref} />
+          <span><strong>Keep safety copies by default</strong><small className="muted">Copy replaced data to Documents\Husk Restore Safety before restoring.</small></span>
+        </label>
+      </div>
+      {status && <div className="settings-status">{status}</div>}
+    </div>}
+
+    {tab === 'schedule' && <div className="settings-stack">
+      <div className="card settings-card">
+        <div className="section-head"><div><h2>Automatic backups</h2><p className="muted">Scheduled backups refresh the existing latest copy of each item. They do not create dated snapshots.</p></div></div>
+        {loadingSchedule && !scheduleDraft ? <p className="muted">Loading schedule…</p> : !scheduleDraft ? <p className="muted">Schedule not available yet.</p> : <>
+          <label className="setting-row check-setting">
+            <input type="checkbox" checked={scheduleDraft.enabled} onChange={(event) => patchSchedule({ enabled: event.target.checked })} />
+            <span><strong>Run automatic backups</strong><small className="muted">Uses your default frequency below unless a type or item overrides it.</small></span>
+          </label>
+          <div className="setting-row">
+            <div><strong>Default frequency</strong><span className="muted">Applies to every library type that uses the default.</span></div>
+            <select className="sel" value={scheduleDraft.frequency} onChange={(event) => patchSchedule({ frequency: event.target.value as HuskScheduleFrequency })}>
+              {(Object.keys(frequencyLabels) as HuskScheduleFrequency[]).map((value) => <option key={value} value={value}>{frequencyLabels[value]}</option>)}
+            </select>
+          </div>
+          {scheduleDraft.frequency === 'weekly' && <div className="setting-row">
+            <div><strong>Day of week</strong><span className="muted">Weekly backups run on this day.</span></div>
+            <select className="sel" value={scheduleDraft.dayOfWeek} onChange={(event) => patchSchedule({ dayOfWeek: Number(event.target.value) })}>
+              {weekDays.map((day, index) => <option key={day} value={index}>{day}</option>)}
+            </select>
+          </div>}
+          {scheduleDraft.frequency === 'monthly' && <div className="setting-row">
+            <div><strong>Day of month</strong><span className="muted">Clamped to the last day in shorter months.</span></div>
+            <input className="text-input narrow" type="number" min={1} max={31} value={scheduleDraft.dayOfMonth} onChange={(event) => patchSchedule({ dayOfMonth: Math.min(31, Math.max(1, Number(event.target.value) || 1)) })} />
+          </div>}
+          {scheduleDraft.frequency === 'interval' && <div className="setting-row">
+            <div><strong>Every N days</strong><span className="muted">1 to 365 days between automatic backups.</span></div>
+            <input className="text-input narrow" type="number" min={1} max={365} value={scheduleDraft.intervalDays} onChange={(event) => patchSchedule({ intervalDays: Math.min(365, Math.max(1, Number(event.target.value) || 1)) })} />
+          </div>}
+          <div className="setting-row">
+            <div><strong>Time of day</strong><span className="muted">Local time for the scheduled check.</span></div>
+            <input className="text-input narrow" type="time" value={scheduleDraft.time || '02:00'} onChange={(event) => patchSchedule({ time: event.target.value || '02:00' })} />
+          </div>
+          <label className="setting-row check-setting">
+            <input type="checkbox" checked={scheduleDraft.runWhenClosed} onChange={(event) => patchSchedule({ runWhenClosed: event.target.checked })} />
+            <span><strong>Run automatic backups even when Husk is closed</strong><small className="muted">Registers a per-user Windows Task Scheduler task (no administrator rights needed). Husk checks for due items in the background and records notifications for the next time you open it.</small></span>
+          </label>
+        </>}
+      </div>
+
+      {scheduleDraft && <div className="card settings-card">
+        <div className="section-head"><div><h2>Per-type overrides</h2><p className="muted">Set a different frequency for PC games, emulators, ROMs, or clips.</p></div></div>
+        {categoryLabels.map(({ kind, label }) => <div key={kind} className="setting-row">
+          <div><strong>{label}</strong></div>
+          <select className="sel" value={scheduleDraft.categories[kind] || 'inherit'} onChange={(event) => patchCategory(kind, event.target.value as HuskScheduleChoice)}>
+            {choiceOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </div>)}
+      </div>}
+
+      {scheduleDraft && <div className="card settings-card">
+        <div className="section-head"><div><h2>Per-item overrides</h2><p className="muted">Override frequency for a specific game, app folder, emulator, ROM system, or clip folder. Items use the type/default schedule unless set here.</p></div></div>
+        {scheduleInfo && scheduleInfo.items.length === 0 ? <p className="muted">No library items found yet. Scan the Library first to choose individual overrides.</p> : <div className="override-list">
+          {(scheduleInfo?.items || []).map((item) => <div key={item.key} className="setting-row compact">
+            <div><strong>{item.name}</strong><span className="muted">{item.kind} · {item.detail || item.key}</span></div>
+            <select className="sel" value={scheduleDraft.overrides[item.key] || 'inherit'} onChange={(event) => patchOverride(item.key, event.target.value as HuskScheduleChoice)}>
+              {choiceOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </div>)}
+        </div>}
+      </div>}
+
+      {scheduleDraft && <div className="card settings-card">
+        <div className="schedule-actions">
+          <button type="button" className="button primary" onClick={() => void saveSchedule()} disabled={savingSchedule}>{savingSchedule ? 'Saving…' : 'Save schedule'}</button>
+          <button type="button" className="button secondary" onClick={() => void runScheduleNow()} disabled={runningSchedule}>{runningSchedule ? 'Checking…' : 'Check & run due backups now'}</button>
+        </div>
+        <div className="meta-list">
+          <div className="meta-row"><span>Last automatic run</span><code>{formatWhen(scheduleInfo?.state?.lastScheduleRun || '')}</code></div>
+          <div className="meta-row"><span>Windows task (when closed)</span><code>{scheduleDraft.runWhenClosed ? (scheduleInfo?.task?.ok === false ? `Problem: ${scheduleInfo.task.error}` : 'Will be registered when saved') : 'Not used'}</code></div>
+          <div className="meta-row"><span>Behavior</span><code>Keeps one fresh latest copy per item</code></div>
+        </div>
+        {scheduleMessage && <div className="settings-status">{scheduleMessage}</div>}
+      </div>}
+    </div>}
+
+    {tab === 'library' && <div className="settings-stack">
+      <div className="card settings-card">
+        <div className="section-head"><div><h2>Cover art</h2><p className="muted">SteamGridDB key is optional. Without it Husk uses Steam and libretro art where available. The key is stored locally in your Husk settings.</p></div></div>
+        <div className="field-row"><input className="text-input" value={key} onChange={(e) => setKey(e.target.value)} placeholder="SteamGridDB API key (optional)" /><button className="button" onClick={() => void onSaveKey(key)}>Save key</button><button className="button secondary" onClick={() => void onClearArt()}>Clear cached art</button></div>
+        <p className="muted" style={{ marginTop: 10 }}>Current: {settings?.gridKey ? 'Key saved locally.' : 'No key saved.'}</p>
+      </div>
+      <div className="card settings-card">
+        <div className="section-head"><div><h2>Library folders</h2><p className="muted">Add folders Husk should scan. Removing a folder only removes it from scanning.</p></div><button className="button secondary" onClick={() => void onOpenData()}>Open Husk data folder</button></div>
+        <div className="folder-groups">{kinds.map(({ kind, label }) => {
+          const items = settings?.folders?.[kind] || [];
+          return <div key={kind} className="folder-group"><div className="folder-group-head"><strong>{label}</strong><button className="button secondary small" onClick={() => void onAddFolder(kind)}>Add folder</button></div>
+            {items.length === 0 ? <p className="muted">No extra folders.</p> : <div className="folder-list">{items.map((folder) => <div key={folder} className="folder-row"><span title={folder}>{folder}</span><button className="button secondary small" onClick={() => void onRemoveFolder(kind, folder)}>Remove</button></div>)}</div>}
+          </div>;
+        })}</div>
+      </div>
+    </div>}
+
+    {tab === 'system' && <div className="settings-stack">
+      <div className="card settings-card">
+        <div className="section-head"><div><h2>FFmpeg</h2><p className="muted">Used for clip trimming, frame export, and multi-track audio. Husk downloads it locally into your app data; clips and videos never leave your PC.</p></div></div>
+        <div className="setting-row">
+          <div><strong>{ffmpeg ? (ffmpeg.found ? 'FFmpeg is ready' : 'FFmpeg is not installed') : 'Checking FFmpeg…'}</strong><span className="muted">{ffmpeg?.path || 'Not found yet'}</span></div>
+          <button type="button" className="button primary" onClick={() => void downloadFfmpeg()} disabled={ffmpegBusy}>{ffmpegBusy ? 'Downloading…' : ffmpeg?.found ? 'Download / update FFmpeg' : 'Download FFmpeg'}</button>
+        </div>
+        {ffmpegProgress && <p className="muted">{ffmpegProgress}</p>}
+        {ffmpegMessage && <div className="settings-status">{ffmpegMessage}</div>}
+      </div>
+
+      <div className="card settings-card">
+        <div className="section-head"><div><h2>Updates</h2><p className="muted">Husk checks the latest GitHub release. Nothing is downloaded or installed automatically.</p></div></div>
+        <div className="setting-row">
+          <div><strong>Current version</strong><span className="muted">{appName} {appVersion}</span></div>
+          <button type="button" className="button secondary" onClick={() => void checkUpdates()} disabled={checkingUpdates}>{checkingUpdates ? 'Checking…' : 'Check for updates'}</button>
+        </div>
+        {updateResult && <div className={`update-result ${updateResult.ok ? (updateResult.updateAvailable ? 'warn' : 'good') : 'bad'}`}>
+          {updateResult.ok
+            ? updateResult.updateAvailable
+              ? <><strong>Version {updateResult.latestVersion} is available</strong><span>{updateResult.releaseName}</span>{updateResult.notes && <p>{updateResult.notes}</p>}<button type="button" className="button secondary small" onClick={() => void huskApi.openReleasePage(updateResult.releaseUrl)}>Open release page</button></>
+              : <><strong>You are up to date</strong><span>Husk {updateResult.currentVersion} is the latest release.</span></>
+            : <><strong>Update check failed</strong><span>{updateResult.error || 'Could not reach GitHub.'}</span></>}
+        </div>}
+      </div>
+
+      <div className="card settings-card">
+        <div className="section-head"><div><h2>Administrator</h2><p className="muted">Normal scanning, backups, and restores to your own folders and drives work without administrator rights. Windows only requires elevation when Husk writes into protected locations such as Program Files, ProgramData (for example Epic manifests), or game/save folders with restrictive permissions.</p></div></div>
+        <div className="setting-row">
+          <div><strong>{admin ? 'Running as administrator' : 'Running as a standard user'}</strong><span className="muted">{admin ? 'Protected locations can be restored directly.' : 'Husk will prompt you to restart as administrator if an operation needs it.'}</span></div>
+          {!admin && <button type="button" className="button secondary" onClick={() => void restartAdmin()} disabled={adminBusy}>{adminBusy ? 'Waiting for permission…' : 'Restart as administrator'}</button>}
+        </div>
+        {adminError && <div className="settings-status error">{adminError}</div>}
+      </div>
+
+      <div className="card settings-card">
+        <div className="section-head"><div><h2>Data & logs</h2><p className="muted">Husk stores settings, logs, notifications, and schedules locally in your Windows user data folder.</p></div></div>
+        <div className="folder-row"><span>Destination: {settings?.destination || 'Not set'}</span></div>
+        <div className="schedule-actions">
+          <button type="button" className="button secondary" onClick={() => void onOpenData()}>Open Husk data & log folder</button>
+        </div>
+      </div>
+    </div>}
+
+    {tab === 'about' && <div className="settings-stack">
+      <div className="card settings-card about-card">
+        <div className="about-mark">H</div>
+        <h2>{appName}</h2>
+        <p className="muted">Version {appVersion}</p>
+        <p>Husk keeps your PC games, emulators, ROMs, clips, saves, and settings backed up locally. Files are copied in plain folders and never uploaded.</p>
+        <div className="schedule-actions">
+          <button type="button" className="button secondary" onClick={() => void huskApi.openReleasePage('https://github.com/Ice54/Husk')}>Open project on GitHub</button>
+        </div>
+        <div className="meta-list">
+          <div className="meta-row"><span>License</span><code>MIT</code></div>
+          <div className="meta-row"><span>Desktop stack</span><code>Electron + Next.js UI, local Node services</code></div>
+          <div className="meta-row"><span>Data location</span><code>Local Windows app data only</code></div>
+          <div className="meta-row"><span>Backup format</span><code>Legacy GameVault/Husk folder layout and manifests</code></div>
+        </div>
+      </div>
+    </div>}
   </div>;
 }

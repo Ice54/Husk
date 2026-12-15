@@ -212,6 +212,88 @@ declare global {
     selectedSaves?: string[];
   }
 
+  type HuskPage = 'home' | 'library' | 'clips' | 'backup' | 'restore' | 'activity' | 'settings';
+
+  interface HuskPreferences {
+    theme: 'dark';
+    startupPage: HuskPage | 'remember';
+    lastPage: HuskPage;
+    backupIncludeGame: boolean;
+    backupIncludeSaves: boolean;
+    restoreSafety: boolean;
+    confirmRestore: boolean;
+    autoCheckUpdates: boolean;
+  }
+
+  type HuskScheduleFrequency = 'daily' | 'weekly' | 'biweekly' | 'monthly' | 'interval';
+  type HuskScheduleChoice = 'inherit' | 'off' | HuskScheduleFrequency;
+
+  interface HuskSchedule {
+    enabled: boolean;
+    frequency: HuskScheduleFrequency;
+    intervalDays: number;
+    dayOfWeek: number;
+    dayOfMonth: number;
+    time: string;
+    runWhenClosed: boolean;
+    createdAt: string;
+    categories: Record<HuskLibraryFolderKind, HuskScheduleChoice>;
+    overrides: Record<string, HuskScheduleChoice>;
+  }
+
+  interface HuskScheduleState {
+    version: number;
+    lastRun: Record<string, string>;
+    lastScheduleRun: string;
+  }
+
+  interface HuskScheduleItem {
+    kind: HuskLibraryFolderKind;
+    key: string;
+    name: string;
+    detail: string;
+  }
+
+  interface HuskScheduleInfo {
+    schedule: HuskSchedule;
+    state: HuskScheduleState;
+    items: HuskScheduleItem[];
+    task: { ok: boolean; error: string };
+  }
+
+  interface HuskScheduleRunResult {
+    ran: boolean;
+    due: number;
+    ok: number;
+    problems: string[];
+    cancelled: boolean;
+    message: string;
+  }
+
+  interface HuskNotification {
+    id: string;
+    kind: string;
+    title: string;
+    message: string;
+    action: string;
+    actionLabel: string;
+    meta: Record<string, unknown>;
+    createdAt: string;
+    read: boolean;
+  }
+
+  interface HuskUpdateResult {
+    ok: boolean;
+    currentVersion: string;
+    latestVersion?: string;
+    updateAvailable?: boolean;
+    releaseUrl?: string;
+    releaseName?: string;
+    notes?: string;
+    publishedAt?: string;
+    error?: string;
+  }
+
   interface HuskSettings {
     destination: string;
     lastBackup: string;
@@ -223,6 +305,8 @@ declare global {
       roms: string[];
       clips: string[];
     };
+    preferences: HuskPreferences;
+    schedule: HuskSchedule;
   }
 
   interface HuskClipAudioTrack {
@@ -262,7 +346,7 @@ declare global {
     husk: {
       getState(): Promise<{ name: string; version: string; platform: string; admin: boolean; settings: HuskSettings }>;
       isAdmin(): Promise<boolean>;
-      restartAdmin(): Promise<{ ok: boolean }>;
+      restartAdmin(): Promise<{ ok: boolean; error: string }>;
       listDrives(): Promise<HuskDrive[]>;
       findBackups(): Promise<HuskBackup[]>;
       scanLibrary(force?: boolean): Promise<HuskScanResult>;
@@ -294,6 +378,20 @@ declare global {
       clearArtCache(): Promise<{ removed: number }>;
       openDataFolder(): Promise<string>;
       deleteClip(payload: { folder: string; file: string }): Promise<{ ok: boolean; deleted: string[] }>;
+      minimizeWindow(): Promise<boolean>;
+      toggleMaximizeWindow(): Promise<{ maximized: boolean }>;
+      closeWindow(): Promise<boolean>;
+      getWindowState(): Promise<{ maximized: boolean }>;
+      listNotifications(): Promise<HuskNotification[]>;
+      markNotificationRead(id: string): Promise<HuskNotification[]>;
+      markAllNotificationsRead(): Promise<HuskNotification[]>;
+      clearNotifications(): Promise<HuskNotification[]>;
+      updatePreferences(patch: Partial<HuskPreferences>): Promise<HuskSettings>;
+      getScheduleInfo(): Promise<HuskScheduleInfo>;
+      saveSchedule(schedule: Partial<HuskSchedule>): Promise<{ schedule: HuskSchedule; state: HuskScheduleState; task: { ok: boolean; error: string } }>;
+      runScheduledBackupsNow(): Promise<HuskScheduleRunResult>;
+      checkForUpdates(): Promise<HuskUpdateResult>;
+      openReleasePage(url?: string): Promise<boolean>;
       onEvent(callback: (message: { event: string; [key: string]: unknown }) => void): () => void;
     };
   }

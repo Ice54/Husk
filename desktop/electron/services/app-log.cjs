@@ -25,8 +25,21 @@ function createAppLog(directory, options = {}) {
     return `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
   }
 
+  function tail(count) {
+    const limit = Math.max(0, Number(count) || max);
+    // Make sure lines written by earlier runs are visible after a restart.
+    if (!lines.length) {
+      try {
+        const existing = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean);
+        lines.push(...existing.slice(-max));
+      } catch { /* no log file yet */ }
+    }
+    return lines.slice(-limit);
+  }
+
   return {
     file,
+    filePath() { return file; },
     add(message) {
       const line = `${stamp()}  ${String(message)}`;
       lines.push(line);
@@ -37,8 +50,9 @@ function createAppLog(directory, options = {}) {
       return line;
     },
     all() { return lines.slice(); },
+    tail,
     onLine(callback) { listener = typeof callback === 'function' ? callback : null; },
-    clear() { lines.length = 0; },
+    clear() { lines.length = 0; try { fs.rmSync(file, { force: true }); } catch { /* ignore */ } },
   };
 }
 

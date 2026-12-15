@@ -1,12 +1,16 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { ActivityView } from '@/components/activity-view';
 import { AppSidebar, type AppPage } from '@/components/app-sidebar';
 import { BackupList } from '@/components/backup-list';
 import { BackupPicker } from '@/components/backup-picker';
 import { ClipsView } from '@/components/clips-view';
 import { DriveCard } from '@/components/drive-card';
 import { LibraryView } from '@/components/library-view';
+import { NotificationsPanel, ToastStack, type HuskToast } from '@/components/notifications-view';
+import { SettingsView } from '@/components/settings-view';
+import { WindowTitleBar } from '@/components/title-bar';
 import { huskApi } from '@/lib/husk-api';
 import { emulatorKey, emptySelection, toggleMany, toggleSet, type LibrarySelection } from '@/lib/library';
 
@@ -14,8 +18,7 @@ type Page = AppPage;
 type LibraryKind = 'games' | 'emulators' | 'roms' | 'clips';
 type SaveKind = 'games' | 'emulators';
 
-const pageLabels: Record<Page, string> = { home: 'Home', library: 'Library', clips: 'Clips', backup: 'Backup', restore: 'Restore', activity: 'Activity', settings: 'Settings' };
-const pageIcons: Record<Page, string> = { home: '⌂', library: '▦', clips: '▷', backup: '⇪', restore: '↶', activity: '≋', settings: '⚙' };
+const pages: Page[] = ['home', 'library', 'clips', 'backup', 'restore', 'activity', 'settings'];
 
 function formatBytes(value: number) {
   if (!Number.isFinite(value) || value < 0) return 'Unavailable';
@@ -29,8 +32,11 @@ export default function Home() {
   const [page, setPage] = useState<Page>('home');
   const [drives, setDrives] = useState<HuskDrive[]>([]);
   const [settings, setSettings] = useState<HuskSettings | null>(null);
+  const [appInfo, setAppInfo] = useState({ name: 'Husk', version: '' });
   const [admin, setAdmin] = useState(false);
-  const [message, setMessage] = useState('Connecting to local Husk services…');
+  const [notifications, setNotifications] = useState<HuskNotification[]>([]);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [toasts, setToasts] = useState<HuskToast[]>([]);
   const [busy, setBusy] = useState(false);
   const [backups, setBackups] = useState<HuskBackup[]>([]);
   const [backupsLoaded, setBackupsLoaded] = useState(false);
@@ -73,23 +79,67 @@ export default function Home() {
   const selectedRoms = (library?.roms || []).filter((rom) => selection.roms.has(rom.path));
   const selectedClips = (library?.clips || []).filter((clip) => selection.clips.has(clip.folder));
   const selectedTotal = selectedGames.length + selectedEmulators.length + selectedRoms.length + selectedClips.length;
+  const unreadCount = notifications.filter((entry) => !entry.read).length;
+
+  function dismissToast(id: string) {
+    setToasts((current) => current.filter((toast) => toast.id !== id));
+  }
+
+  function pushToast(toast: Omit<HuskToast, 'id'>) {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    setToasts((current) => [...current.slice(-3), { ...toast, id }]);
+    window.setTimeout(() => dismissToast(id), 6000);
+  }
+
+  function setMessage(value: string, kind = 'info') {
+    if (!value) return;
+    pushToast({ kind, message: value });
+  }
+
+  function navigate(next: Page) {
+    setPage(next);
+    setNotificationsOpen(false);
+    huskApi.updatePreferences({ lastPage: next })
+      .then((updated) => setSettings(updated))
+      .catch(() => {});
+  }
 
   useEffect(() => {
     let live = true;
     Promise.all([huskApi.getState(), huskApi.listDrives()])
       .then(([state, found]) => {
         if (!live) return;
+        const prefs = state.settings.preferences;
         setSettings(state.settings);
+        setAppInfo({ name: state.name || 'Husk', version: state.version || '' });
         setAdmin(!!state.admin);
         setDrives(found);
-        setMessage('Local Node bridge connected. Scanning, backup, restore, discovery, and verification are available; clip playback is running.');
+        setIncludeGame(prefs?.backupIncludeGame !== false);
+        setIncludeSaves(prefs?.backupIncludeSaves !== false);
+        setRestoreSafety(prefs?.restoreSafety !== false);
+        const startup = prefs?.startupPage === 'remember' ? prefs?.lastPage : prefs?.startupPage;
+        if (startup && pages.includes(startup as Page)) setPage(startup as Page);
       })
-      .catch((error: unknown) => setMessage(error instanceof Error ? error.message : 'Could not connect to the local backend.'));
+      .catch((error: unknown) => setMessage(error instanceof Error ? error.message : 'Could not connect to the local backend.', 'error'));
+    huskApi.listNotifications().then((list) => { if (live) setNotifications(list); }).catch(() => {});
     return () => { live = false; };
   }, []);
 
+  useEffect(() => {
+    if (!settings) return;
+    setIncludeGame(settings.preferences.backupIncludeGame !== false);
+    setIncludeSaves(settings.preferences.backupIncludeSaves !== false);
+    setRestoreSafety(settings.preferences.restoreSafety !== false);
+  }, [settings?.preferences.backupIncludeGame, settings?.preferences.backupIncludeSaves, settings?.preferences.restoreSafety]);
+
   useEffect(() => huskApi.onEvent((event) => {
-    if (event.event === 'verification-progress') {
+    if (event.event === 'notification') {
+      const entry = event.notification as HuskNotification | undefined;
+      if (entry && entry.id) {
+        setNotifications((current) => [entry, ...current.filter((item) => item.id !== entry.id)]);
+        pushToast({ kind: entry.kind, title: entry.title, message: entry.message });
+      }
+    } else if (event.event === 'verification-progress') {
       const checked = Number(event.checked || 0);
       const missing = Number(event.missing || 0);
       const mismatched = Number(event.mismatched || 0);
@@ -127,6 +177,11 @@ export default function Home() {
   }), []);
 
   useEffect(() => {
+    if (page !== 'activity') return;
+    huskApi.getLog().then((res) => { setActivity(res.lines); setLogPath(res.path); }).catch(() => {});
+  }, [page]);
+
+  useEffect(() => {
     if (page !== 'restore' || backupsLoaded) return;
     huskApi.findBackups()
       .then((found) => { setBackups(found); setBackupsLoaded(true); setMessage(`Found ${found.length} backup item(s).`); })
@@ -138,10 +193,37 @@ export default function Home() {
     if (!libraryLoaded) runScan(false);
   }, [page, libraryLoaded]);
 
-  useEffect(() => {
-    if (page !== 'activity') return;
-    huskApi.getLog().then((res) => { setActivity(res.lines); setLogPath(res.path); }).catch(() => {});
-  }, [page]);
+  async function refreshLog() {
+    try {
+      const res = await huskApi.getLog();
+      setActivity(res.lines);
+      setLogPath(res.path);
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not load the activity log.', 'error'); }
+  }
+
+  async function clearActivityLog() {
+    try {
+      const res = await huskApi.clearLog();
+      setActivity(res.lines);
+      setLogPath(res.path);
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not clear the activity log.', 'error'); }
+  }
+
+  function openDataFolder() {
+    huskApi.openDataFolder()
+      .then((error) => { if (error) setMessage(String(error), 'error'); })
+      .catch((error: unknown) => setMessage(error instanceof Error ? error.message : 'Could not open the data folder.', 'error'));
+  }
+
+  function handleNotificationAction(entry: HuskNotification) {
+    if (!entry.read) {
+      huskApi.markNotificationRead(entry.id).then(setNotifications).catch(() => {});
+    }
+    if (entry.action === 'open-library') navigate('library');
+    else if (entry.action === 'open-settings') navigate('settings');
+    else if (entry.action === 'open-restore') navigate('restore');
+    else if (entry.action === 'restart-admin') { setNotificationsOpen(false); void restartAsAdmin(); }
+  }
 
   async function runScan(force: boolean) {
     setScanning(true);
@@ -318,6 +400,12 @@ export default function Home() {
     if (targets.length === 0) { setMessage('Select at least one backup to restore.'); return; }
     if (restoreCustom && !restoreCustomDir) { setMessage('Pick the folder to restore into, or choose "Put everything back where it was".'); return; }
     if (!restorePrimary && !restoreData) { setMessage('Choose game files, save data, or both.'); return; }
+    if (settings?.preferences.confirmRestore !== false) {
+      const prompt = restoreCustom
+        ? `Restore ${targets.length} backup(s) into ${restoreCustomDir}? Existing files with the same names will be replaced.`
+        : `Restore ${targets.length} backup(s) to their original locations? Existing files may be replaced.`;
+      if (!window.confirm(prompt)) return;
+    }
     setRestoring(true);
     setRestoreLog([]);
     setRestoreReport('');
@@ -388,11 +476,18 @@ export default function Home() {
     finally { setBusy(false); }
   }
 
-  const restartAsAdmin = () => {
-    huskApi.restartAdmin()
-      .then(() => setMessage('Restarting Husk as administrator…'))
-      .catch((error: unknown) => setMessage(error instanceof Error ? error.message : 'Could not restart as administrator.'));
-  };
+  async function restartAsAdmin() {
+    try {
+      const result = await huskApi.restartAdmin();
+      if (result.ok) setMessage('Restarting Husk as administrator…');
+      else setMessage(result.error || 'Administrator permission was cancelled or not granted. Husk is still open.', 'error');
+      return result;
+    } catch (error) {
+      const text = error instanceof Error ? error.message : 'Could not restart as administrator.';
+      setMessage(text, 'error');
+      return { ok: false, error: text };
+    }
+  }
 
   const counts = {
     games: library?.games.length || 0,
@@ -401,12 +496,18 @@ export default function Home() {
     clips: library?.clips.length || 0,
   };
 
-  return <main className="app-shell">
-    <AppSidebar page={page} onNavigate={setPage} admin={admin} onRestartAdmin={restartAsAdmin} />
+  return <>
+    <WindowTitleBar
+      unreadCount={unreadCount}
+      notificationsOpen={notificationsOpen}
+      onToggleNotifications={() => setNotificationsOpen((open) => !open)}
+    />
+    <main className="app-shell">
+    <AppSidebar page={page} onNavigate={navigate} />
 
     <section className="content">
       {page === 'home' ? <>
-        <header className="page-header"><div><div className="eyebrow">YOUR LOCAL LIBRARY</div><h1>Home</h1><p>Keep games, saves, emulators, ROMs, and recordings safe in one place.</p></div><span className="version-pill">Desktop app</span></header>
+        <header className="page-header"><div><div className="eyebrow">YOUR LOCAL LIBRARY</div><h1>Home</h1><p>Keep games, saves, emulators, ROMs, and recordings safe in one place.</p></div></header>
         <section className="hero card">
           <div className="hero-copy"><span className="status-pill"><i />{destination ? 'Destination selected' : 'Setup required'}</span><h2>{destination ? 'Your backup destination is ready' : 'Choose where backups should live'}</h2><p>{destination || 'Select an internal drive, external disk, or network folder.'}</p></div>
           <button className="button primary" onClick={chooseDestination} disabled={busy}>{destination ? 'Change folder' : 'Choose folder'}</button>
@@ -425,7 +526,6 @@ export default function Home() {
           <div className="summary card"><span>ROMs</span><strong>{libraryLoaded ? counts.roms : '—'}</strong><small>{libraryLoaded ? 'Across all consoles' : 'Open Library to scan'}</small></div>
           <div className="summary card"><span>Clip folders</span><strong>{libraryLoaded ? counts.clips : '—'}</strong><small>{libraryLoaded ? 'Recordings and screenshots' : 'Open Clips to scan'}</small></div>
         </div>
-        <div className="notice"><strong>Migration status</strong><span>The C# build remains the feature-complete Husk app. This Next.js/Electron target supports local settings, destination selection, scanning, backup and restore for games, emulators, ROMs and clips, backup discovery, read-only verification, and the classic Library grid. Clip playback and editing are still C#-only.</span></div>
       </> : page === 'library' ? <LibraryView
         result={library}
         scanning={scanning}
@@ -508,11 +608,58 @@ export default function Home() {
         </div>}
         {restoreLog.length > 0 && <pre className="backup-log">{restoreLog.slice(-14).join('\n')}</pre>}
         <div className="notice"><strong>Overwrite and safety</strong><span>Files already in the destination are replaced by the backup copies. With safety copies on, existing saves and emulator settings are copied to Documents\Husk Restore Safety first. Verification compares per-file sizes, not file hashes.</span></div>
+      </> : page === 'activity' ? <>
+        <header className="page-header"><div><div className="eyebrow">LOCAL ACTIVITY</div><h1>Activity</h1><p>Recent Husk actions, backup and restore logs, and errors.</p></div></header>
+        <ActivityView
+          lines={activity}
+          logPath={logPath}
+          onRefresh={() => void refreshLog()}
+          onClear={() => void clearActivityLog()}
+          onOpenLogFolder={() => openDataFolder()}
+        />
       </> : <>
-        <header className="page-header"><div><div className="eyebrow">HUSK DESKTOP</div><h1>{pageLabels[page]}</h1><p>Every page has its own view in the sidebar.</p></div></header>
-        <div className="placeholder card"><div className="placeholder-icon">{pageIcons[page]}</div><h2>{page === 'settings' ? 'Local settings bridge is connected' : `${pageLabels[page]}`}</h2><p>All pages are implemented in the desktop app.</p></div>
+        <header className="page-header"><div><div className="eyebrow">HUSK DESKTOP</div><h1>Settings</h1><p>Preferences, automatic backups, system tools, updates, and about.</p></div></header>
+        <SettingsView
+          settings={settings}
+          admin={admin}
+          appVersion={appInfo.version}
+          appName={appInfo.name}
+          onSettingsChange={setSettings}
+          onSaveKey={async (key) => {
+            try {
+              const saved = await huskApi.saveGridKey(key);
+              setSettings(saved);
+              setMessage('Cover art key saved.');
+            } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not save the key.', 'error'); }
+          }}
+          onClearArt={async () => {
+            try {
+              const result = await huskApi.clearArtCache();
+              setMessage(`Cleared cached art (${result.removed} item(s)).`);
+            } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not clear cached art.', 'error'); }
+          }}
+          onOpenData={async () => { openDataFolder(); }}
+          onAddFolder={addLibraryFolder}
+          onRemoveFolder={async (kind, folder) => {
+            try {
+              const folders = await huskApi.removeLibraryFolder(kind, folder);
+              setSettings((current) => current ? { ...current, folders } : current);
+              setMessage(`Removed ${folder} from scanning.`);
+            } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not remove the folder.', 'error'); }
+          }}
+          onRestartAdmin={restartAsAdmin}
+        />
       </>}
-      <footer className="status-bar"><span className="status-dot" />{message}</footer>
     </section>
-  </main>;
+    </main>
+    {notificationsOpen && <NotificationsPanel
+      entries={notifications}
+      onClose={() => setNotificationsOpen(false)}
+      onMarkRead={(id) => { huskApi.markNotificationRead(id).then(setNotifications).catch(() => {}); }}
+      onMarkAllRead={() => { huskApi.markAllNotificationsRead().then(setNotifications).catch(() => {}); }}
+      onClear={() => { huskApi.clearNotifications().then(setNotifications).catch(() => {}); }}
+      onAction={handleNotificationAction}
+    />}
+    <ToastStack toasts={toasts} onDismiss={dismissToast} />
+  </>;
 }

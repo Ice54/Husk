@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-15 (desktop UX fixes, preferences, automatic backups, notifications)
+
+### Added
+- **In-app notification center and toasts:** bell button with unread dot in the top-right chrome, notification panel (`Mark all read`, `Clear`, action buttons), and short-lived toasts. Events include backup/restore complete, cancelled, or finished with problems; new games/emulators/ROMs/clips detected; administrator permission needed; update available; and automatic backup results. Stored locally in `%AppData%\Husk\notifications.json`.
+- **Custom integrated window chrome (style B):** frameless Electron window with no native menu; minimize, maximize/restore, and close overlay the top-right of the app with a draggable top edge. New narrow `husk:window:*` IPC and `window-state` events.
+- **Settings page with real sections:** Preferences (theme box with Dark only for now, startup page, backup/restore defaults, restore confirmation, auto update check), Backup schedule, Library & art (SteamGridDB key, art cache, folders), System (FFmpeg status/download, update check, administrator status/restart, data & log folder), and in-app About tab.
+- **Automatic backups:** master toggle, daily/weekly/biweekly/monthly/custom-interval frequency, day/time, per-type (PC Games/Emulators/ROMs/Clips) and per-item overrides, fresh latest copy per item (no dated snapshots), optional `Run even when Husk is closed` via per-user Windows Task Scheduler (`Husk.exe --scheduled-backup`, no admin needed), “Check & run due backups now”, and last-run/task status.
+- **Update check:** queries the latest GitHub release for `Ice54/Husk` (metadata only), notifies once per newer version, manual check in Settings → System, optional open release page in the browser. No auto-download/install.
+- **Frontend/backend contract docs:** `desktop/API.md` documents every `window.husk` method, events, errors, and local data files. New boundary tests enforce no Node/Electron imports in `desktop/src/` and keep preload, `husk.d.ts`, `husk-api.ts`, and main IPC handlers in sync.
+- **New tests:** scheduler due-date/override/persistence/task tests, notifications store tests, update version/check tests, restart-admin wait/cancel/failure tests, and boundary/contract tests.
+
+### Fixed
+- **Installer could ship a stale UI:** `npm run dist:installer` now runs a fresh `next build` before packaging and verifies `desktop/out/index.html` exists.
+- **Activity and Settings were placeholders:** `ActivityView` and `SettingsView` are now actually rendered and wired to the local log/settings IPC; the stale “C# migration status” notice and “Clip playback is C#-only” copy are gone.
+- **Restart as administrator silently closed Husk:** now waits for PowerShell/UAC to finish; on cancel/failure Husk stays open and shows the error; it only quits after the elevated launch succeeds (single-instance lock is released for handoff). Administrator explanation states why elevation is needed (protected write locations only), and access-denied backup/restore errors produce an “Administrator permission needed” notification with a restart action.
+- **Removed noisy chrome:** default File/Edit/View/Window menu, “Desktop app” pill, permanent bottom “Local Node bridge connected…” status bar, and sidebar Administrator footer.
+
+### Verified
+- `npm test` (72 passing), `npm run typecheck`, `npm run build` (Next.js static export).
+
 ## 2026-12-15 (project history and timeline)
 
 ### Added

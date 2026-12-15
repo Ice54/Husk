@@ -35,6 +35,20 @@ contextBridge.exposeInMainWorld('husk', Object.freeze({
   clearArtCache: () => ipcRenderer.invoke('husk:settings:clearArt'),
   openDataFolder: () => ipcRenderer.invoke('husk:settings:openData'),
   deleteClip: (payload) => ipcRenderer.invoke('husk:clips:delete', payload),
+  minimizeWindow: () => ipcRenderer.invoke('husk:window:minimize'),
+  toggleMaximizeWindow: () => ipcRenderer.invoke('husk:window:toggleMaximize'),
+  closeWindow: () => ipcRenderer.invoke('husk:window:close'),
+  getWindowState: () => ipcRenderer.invoke('husk:window:state'),
+  listNotifications: () => ipcRenderer.invoke('husk:notifications:list'),
+  markNotificationRead: (id) => ipcRenderer.invoke('husk:notifications:markRead', id),
+  markAllNotificationsRead: () => ipcRenderer.invoke('husk:notifications:markAllRead'),
+  clearNotifications: () => ipcRenderer.invoke('husk:notifications:clear'),
+  updatePreferences: (patch) => ipcRenderer.invoke('husk:settings:updatePreferences', patch),
+  getScheduleInfo: () => ipcRenderer.invoke('husk:schedule:get'),
+  saveSchedule: (schedule) => ipcRenderer.invoke('husk:schedule:save', schedule),
+  runScheduledBackupsNow: () => ipcRenderer.invoke('husk:schedule:runNow'),
+  checkForUpdates: () => ipcRenderer.invoke('husk:updates:check'),
+  openReleasePage: (url) => ipcRenderer.invoke('husk:updates:openRelease', url),
   onEvent(callback) {
     if (typeof callback !== 'function') return () => {};
     const handler = (_event, message) => callback(message);

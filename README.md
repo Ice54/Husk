@@ -4,7 +4,7 @@ Husk backs up and restores a Windows PC gaming setup: installed games, save data
 
 Windows 10/11, 64-bit. Use `Husk-Setup.exe` from Releases or the portable build. The desktop app uses the Electron/Chromium runtime; the Windows installer (Inno Setup) installs the portable desktop app. Legacy `GameVault` data is still migrated to `%AppData%\Husk`.
 
-> **Project status:** the desktop app in `desktop/` is the primary target: full Library (games, emulators, ROMs), backup/restore for all four kinds, clip playback with multi-track audio, per-track volume controls, trim/frame export, pause/resume/cancel, activity log, settings, and a Windows installer plus portable package.
+> **Project status:** the desktop app in `desktop/` is the primary target: full Library (games, emulators, ROMs), backup/restore for all four kinds, clip playback with multi-track audio, per-track volume controls, trim/frame export, pause/resume/cancel, activity log, settings with preferences/automatic backups/updates, in-app notifications, custom window chrome, and a Windows installer plus portable package.
 
 ## What Husk does
 
@@ -48,7 +48,7 @@ requests/     Frontend-to-backend API request queue and request/work logs
 HISTORY.md     Complete project history and timeline (old C# app -> desktop port)
 ```
 
-The desktop target is separate: `desktop/src/` is the React renderer only; `desktop/electron/` is the local Node process behind a context-isolated preload IPC bridge. Keep UI-only work in the renderer. If a UI needs backend behavior, add a request to [`requests/FRONTEND_BACKEND.md`](requests/FRONTEND_BACKEND.md) with the proposed contract and acceptance criteria. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+The desktop target is separate: `desktop/src/` is the React renderer only; `desktop/electron/` is the local Node process behind a context-isolated preload IPC bridge. Keep UI-only work in the renderer. If a UI needs backend behavior, add a request to [`requests/FRONTEND_BACKEND.md`](requests/FRONTEND_BACKEND.md) with the proposed contract and acceptance criteria. The full typed IPC contract, events, and local data files are documented in [`desktop/API.md`](desktop/API.md); boundary tests enforce that `desktop/src/` never imports Node/Electron/backend code. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Build and test
 
@@ -66,11 +66,11 @@ npm run dist:installer     # desktop/release/Husk-Setup.exe + desktop/release/po
 
 CI installs, type-checks, and builds the desktop target (tests, typecheck, build, portable package, installer) on `windows-latest` for pushes and pull requests, and for `v*` tags.
 
-**Checks run so far:** `npm test` (52 passing) and `npm run typecheck` pass for `desktop/`; `npm run build` passes; `npm run dist:installer` produces the Windows installer (validated by a silent install to a temp folder); a real end-to-end backup+restore ran on the owner data (Epic game, mGBA emulator, clip folder, a small GBA ROM, and a real 5–16 GB Switch ROM with matching restored size).
+**Checks run so far:** `npm test` (72 passing, including scheduler/notifications/updates/admin/boundary tests) and `npm run typecheck` pass for `desktop/`; `npm run build` passes; `npm run dist:installer` produces the Windows installer after a fresh UI build (validated by a silent install to a temp folder); a real end-to-end backup+restore ran on the owner data (Epic game, mGBA emulator, clip folder, a small GBA ROM, and a real 5–16 GB Switch ROM with matching restored size).
 
 ## Desktop app
 
-The Windows desktop target lives in `desktop/`. It uses a statically exported Next.js App Router UI, React, and an Electron shell. Electron’s main process runs the local Node backend; the renderer has no direct Node access and uses a narrow preload bridge. The app remains local-first and does not upload game or save files.
+The Windows desktop target lives in `desktop/`. It uses a statically exported Next.js App Router UI, React, and an Electron shell. Electron’s main process runs the local Node backend; the renderer has no direct Node access and uses a narrow preload bridge. The app remains local-first and does not upload game or save files. The window is frameless with integrated top-right controls (style B), and in-app notifications cover backup/restore outcomes, new library items, admin permission needs, updates, and scheduled runs. Settings includes Preferences, Backup schedule (daily/weekly/biweekly/monthly/custom with per-type and per-item overrides, fresh latest copy per item, optional run-when-closed Windows Task Scheduler), Library & art, System (FFmpeg, updates, administrator explanation/restart, data folder), and About.
 
 The target connects to local settings migration/persistence, destination selection, fixed/removable drive listing, backup discovery, read-only backup verification, cached scanning for games, emulators, ROMs and clips (Steam, Epic, GOG/Ubisoft/EA registry entries, known game folders, Minecraft/Prism/CurseForge, itch.io, custom folders, general save-folder matching, emulator program/settings folders, console ROM roots), backup writing for all four kinds, and restore to original or custom locations (including Steam library/`appmanifest` and Epic manifest handling, emulator program/settings split, and a `Documents\Husk ROMs` fallback when an original ROM drive is missing). The Library page mirrors the classic cover grid (provider/console/franchise grouping, search, art, detail modal) and clips live on their own page. Clip playback, multi-track audio mixing, per-track volume controls, trim/frame export, pause/cancel, the activity log, and the Settings (SteamGridDB key, art cache, folders) are ported as well.
 

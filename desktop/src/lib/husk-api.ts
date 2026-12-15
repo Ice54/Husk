@@ -34,6 +34,20 @@ export const huskApi = {
   clearArtCache: () => window.husk.clearArtCache(),
   openDataFolder: () => window.husk.openDataFolder(),
   deleteClip: (folder: string, file: string) => window.husk.deleteClip({ folder, file }),
+  minimizeWindow: () => window.husk.minimizeWindow(),
+  toggleMaximizeWindow: () => window.husk.toggleMaximizeWindow(),
+  closeWindow: () => window.husk.closeWindow(),
+  getWindowState: () => window.husk.getWindowState(),
+  listNotifications: () => window.husk.listNotifications(),
+  markNotificationRead: (id: string) => window.husk.markNotificationRead(id),
+  markAllNotificationsRead: () => window.husk.markAllNotificationsRead(),
+  clearNotifications: () => window.husk.clearNotifications(),
+  updatePreferences: (patch: Partial<HuskPreferences>) => window.husk.updatePreferences(patch),
+  getScheduleInfo: () => window.husk.getScheduleInfo(),
+  saveSchedule: (schedule: Partial<HuskSchedule>) => window.husk.saveSchedule(schedule),
+  runScheduledBackupsNow: () => window.husk.runScheduledBackupsNow(),
+  checkForUpdates: () => window.husk.checkForUpdates(),
+  openReleasePage: (url?: string) => window.husk.openReleasePage(url),
 };
 
 export function clipMediaUrl(value: string) {

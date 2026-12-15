@@ -1,7 +1,7 @@
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell, Menu } = require('electron');
 const { createSettingsStore } = require('./services/settings.cjs');
 const { listDrives } = require('./services/drives.cjs');
 const { findBackups, verifyBackup } = require('./services/backup-service.cjs');
@@ -18,8 +18,11 @@ const { createMediaHandler, createMediaAllowlist, mediaUrl } = require('./servic
 const { findFfmpeg, prepareAudioMix, prepareAudioTracks, downloadFfmpeg, exportTrim, saveFrame } = require('./services/ffmpeg.cjs');
 const { createJobControl } = require('./services/job-control.cjs');
 const { createAppLog } = require('./services/app-log.cjs');
-const { isElevated, restartCommand } = require('./services/windows-admin.cjs');
-const { spawn } = require('node:child_process');
+const { isElevated, restartElevated } = require('./services/windows-admin.cjs');
+const { createNotificationsStore } = require('./services/notifications.cjs');
+const { createScheduleState, libraryItems, selectDue, sanitizeSchedule, applyScheduledTask } = require('./services/scheduler.cjs');
+const { checkForUpdates } = require('./services/updates.cjs');
+const { createLibrarySeen } = require('./services/library-seen.cjs');
 
 app.setName('Husk');
 app.setAppUserModelId('app.husk.desktop');
@@ -40,6 +43,13 @@ const mediaAllowlist = createMediaAllowlist();
 const settings = createSettingsStore(app.getPath('userData'), app.getPath('appData'));
 const scanCache = createScanCache(app.getPath('userData'));
 const appLog = createAppLog(app.getPath('userData'));
+const notifications = createNotificationsStore(app.getPath('userData'));
+const scheduleState = createScheduleState(app.getPath('userData'));
+const librarySeen = createLibrarySeen(app.getPath('userData'));
+let scheduleTimer = null;
+let scheduledRunPromise = null;
+let lastTaskResult = { ok: true, error: '' };
+const headlessScheduled = process.argv.includes('--scheduled-backup');
 appLog.add('Husk desktop started.');
 const art = createArtStore({
   directory: artDirectory(app.getPath('appData')),
@@ -67,6 +77,271 @@ function logLine(message) {
   const line = appLog.add(message);
   sendEvent({ event: 'log', line });
   return line;
+}
+
+async function notify(payload) {
+  const entry = await notifications.add(payload);
+  if (!headlessScheduled) sendEvent({ event: 'notification', notification: entry });
+  return entry;
+}
+
+function isAccessDenied(error) {
+  const code = error && error.code ? String(error.code) : '';
+  const message = String((error && error.message) || error || '');
+  return ['EACCES', 'EPERM', 'EROFS'].includes(code) || /EACCES|EPERM|access is denied|permission denied/i.test(message);
+}
+
+function appExeArgs() {
+  return {
+    exe: app.isPackaged ? app.getPath('exe') : process.execPath,
+    args: app.isPackaged ? [] : [app.getAppPath()],
+  };
+}
+
+async function syncScheduledTask(saved) {
+  const shouldRegister = !!(saved.schedule && saved.schedule.enabled && saved.schedule.runWhenClosed);
+  const { exe, args } = appExeArgs();
+  const result = await applyScheduledTask({
+    enabled: shouldRegister,
+    exe,
+    args,
+    time: (saved.schedule && saved.schedule.time) || '02:00',
+  });
+  lastTaskResult = { ok: !!result.ok, error: result.error || '' };
+  if (shouldRegister && !result.ok) logLine(`Could not register the Windows scheduled backup task: ${result.error}`);
+  return result;
+}
+
+async function trackLibraryItems(result) {
+  try {
+    const items = libraryItems(result);
+    const update = await librarySeen.update(items);
+    if (update.firstScan || update.added.length === 0) return;
+    const names = update.added.slice(0, 3).map((item) => item.detail ? `${item.name} (${item.detail})` : item.name);
+    const extra = update.added.length > names.length ? ` and ${update.added.length - names.length} more` : '';
+    await notify({
+      kind: 'library',
+      title: update.added.length === 1 ? 'New library item detected' : `${update.added.length} new library items detected`,
+      message: `${names.join(', ')}${extra}. Open Library to review and back up.`,
+      action: 'open-library',
+      actionLabel: 'Open Library',
+    });
+  } catch { /* seen tracking must never break scanning */ }
+}
+
+const APP_PAGES = ['home', 'library', 'clips', 'backup', 'restore', 'activity', 'settings'];
+
+function sanitizePreferences(input, previous) {
+  const prev = previous && typeof previous === 'object' ? previous : {};
+  const source = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  const bool = (key, fallback) => (typeof source[key] === 'boolean' ? source[key] : (typeof prev[key] === 'boolean' ? prev[key] : fallback));
+  return {
+    theme: 'dark',
+    startupPage: APP_PAGES.includes(source.startupPage) || source.startupPage === 'remember'
+      ? source.startupPage
+      : (APP_PAGES.includes(prev.startupPage) || prev.startupPage === 'remember' ? prev.startupPage : 'home'),
+    lastPage: APP_PAGES.includes(source.lastPage) ? source.lastPage : (APP_PAGES.includes(prev.lastPage) ? prev.lastPage : 'home'),
+    backupIncludeGame: bool('backupIncludeGame', true),
+    backupIncludeSaves: bool('backupIncludeSaves', true),
+    restoreSafety: bool('restoreSafety', true),
+    confirmRestore: bool('confirmRestore', true),
+    autoCheckUpdates: bool('autoCheckUpdates', true),
+  };
+}
+
+async function notifyAdminNeeded(error) {
+  const message = String((error && error.message) || error || 'Windows denied access to a protected location.');
+  return notify({
+    kind: 'admin',
+    title: 'Administrator permission needed',
+    message: `${message} Husk needs administrator rights only for protected folders such as Program Files, ProgramData (Epic manifests), or game/save folders with restrictive permissions.`,
+    action: 'restart-admin',
+    actionLabel: 'Restart as administrator',
+  });
+}
+
+async function notifyJobOutcome(kind, result, details) {
+  const label = kind === 'backup' ? 'Backup' : 'Restore';
+  if (result.cancelled) {
+    await notify({
+      kind: 'job',
+      title: `${label} cancelled`,
+      message: `${result.ok} item(s) completed before it was cancelled.`,
+    });
+    return;
+  }
+  if (result.problems && result.problems.length > 0) {
+    await notify({
+      kind: 'job',
+      title: `${label} finished with problems`,
+      message: `${result.ok} item(s) finished, ${result.problems.length} had problems: ${result.problems.slice(0, 5).join(', ')}${result.problems.length > 5 ? '…' : ''}`,
+    });
+    return;
+  }
+  await notify({
+    kind: 'job',
+    title: `${label} complete`,
+    message: details || `${result.ok} item(s) done.`,
+    action: kind === 'backup' ? 'open-restore' : '',
+    actionLabel: kind === 'backup' ? 'Open Restore' : '',
+  });
+}
+
+async function runAutoUpdateCheck(manual) {
+  const result = await checkForUpdates({ currentVersion: app.getVersion() });
+  if (result.ok && result.updateAvailable) {
+    const exists = await notifications.has('update', (entry) => entry.meta && entry.meta.version === result.latestVersion);
+    if (!exists) {
+      await notify({
+        kind: 'update',
+        title: `Husk ${result.latestVersion} is available`,
+        message: `You are running ${result.currentVersion}. Open Settings → System to view the release.`,
+        action: 'open-settings',
+        actionLabel: 'Open Settings',
+        meta: { version: result.latestVersion, url: result.releaseUrl },
+      });
+    }
+  } else if (!manual && result.ok) {
+    // Silent background check: nothing to announce.
+  }
+  if (manual) logLine(result.ok ? `Update check: ${result.updateAvailable ? `version ${result.latestVersion} is available` : 'Husk is up to date'}.` : `Update check failed: ${result.error}`);
+  return result;
+}
+
+async function scanLibraryInternal(force) {
+  const saved = await settings.load();
+  const drives = (await listDrives()).filter((drive) => drive.ready).map((drive) => drive.root);
+  const signature = scoreDriveSignature(drives);
+  const fingerprint = JSON.stringify({ scanner: scanVersion, folders: saved.folders, destination: saved.destination, drives: signature });
+  if (!force) {
+    const cached = await scanCache.load(fingerprint);
+    if (cached) {
+      updateScanWatchers(cached.watchPaths || []);
+      return {
+        games: cached.games || [], emulators: cached.emulators || [], roms: cached.roms || [], clips: cached.clips || [],
+        notes: cached.notes || [], watchPaths: cached.watchPaths || [], steamRoot: cached.steamRoot || '',
+        cached: true, scannedAt: cached.savedUtc,
+      };
+    }
+  }
+
+  const paths = defaultPaths();
+  if (!headlessScheduled) sendEvent({ event: 'scan-progress', stage: 'Scanning games, emulators, ROMs, and clips…' });
+  let gameResult = { games: [], notes: [], watchPaths: [], steamRoot: '' };
+  try { gameResult = await scanGames({ drives, paths, customFolders: saved.folders.games }); }
+  catch (error) { gameResult = { games: [], notes: [`Game scan problem: ${error.message}`], watchPaths: [], steamRoot: '' }; }
+  if (!headlessScheduled) sendEvent({ event: 'scan-progress', stage: 'Scanning emulators…' });
+  let emulators = [];
+  try { emulators = await scanEmulators({ drives, paths, customFolders: saved.folders.emulators }); }
+  catch (error) { gameResult.notes.push(`Emulator scan problem: ${error.message}`); }
+  if (!headlessScheduled) sendEvent({ event: 'scan-progress', stage: 'Scanning ROM folders…' });
+  let roms = [];
+  try { roms = await scanRoms({ drives, paths, customFolders: saved.folders.roms }); }
+  catch (error) { gameResult.notes.push(`ROM scan problem: ${error.message}`); }
+  if (!headlessScheduled) sendEvent({ event: 'scan-progress', stage: 'Scanning clips and screenshots…' });
+  let clips = [];
+  try { clips = await scanClips({ paths, customFolders: saved.folders.clips }); }
+  catch (error) { gameResult.notes.push(`Clip scan problem: ${error.message}`); }
+
+  const result = { games: gameResult.games, emulators, roms, clips, notes: gameResult.notes, watchPaths: gameResult.watchPaths, steamRoot: gameResult.steamRoot };
+  const savedCache = await scanCache.save(fingerprint, signature, result);
+  updateScanWatchers(result.watchPaths);
+  if (!headlessScheduled) sendEvent({ event: 'scan-progress', stage: `Found ${result.games.length} game(s), ${emulators.length} emulator(s), ${roms.length} ROM(s), ${clips.length} clip group(s).`, done: true });
+  await trackLibraryItems(result);
+  return { ...result, cached: false, scannedAt: savedCache.savedUtc };
+}
+
+async function runScheduledBackups(trigger) {
+  if (scheduledRunPromise) return scheduledRunPromise;
+  scheduledRunPromise = (async () => {
+    const saved = await settings.load();
+    const schedule = saved.schedule;
+    const empty = { ran: false, due: 0, ok: 0, problems: [], cancelled: false, message: '' };
+    if (!schedule || !schedule.enabled) return { ...empty, message: 'Automatic backups are turned off.' };
+    if (!saved.destination) {
+      logLine('Scheduled backup skipped: no destination set.');
+      await notify({ kind: 'schedule', title: 'Automatic backup skipped', message: 'No backup destination is set. Choose a destination on Home; the next check will retry.' });
+      return { ...empty, message: 'No backup destination is set.' };
+    }
+    if (backupJob || restoreJob) return { ...empty, message: 'Another backup or restore job is already running.' };
+    try { await fs.mkdir(saved.destination, { recursive: true }); }
+    catch (error) {
+      logLine(`Scheduled backup interrupted: destination unavailable (${error.message}).`);
+      await notify({ kind: 'schedule', title: 'Automatic backup interrupted', message: `The destination ${saved.destination} is not available. Existing backups are untouched; Husk will retry.` });
+      return { ...empty, message: `Destination unavailable: ${error.message}` };
+    }
+
+    let scan;
+    try { scan = await scanLibraryInternal(false); }
+    catch (error) {
+      logLine(`Scheduled backup interrupted during scan: ${error.message}`);
+      await notify({ kind: 'schedule', title: 'Automatic backup interrupted', message: `Could not scan the library: ${error.message}` });
+      return { ...empty, message: error.message };
+    }
+    const state = await scheduleState.load();
+    const due = selectDue(scan, schedule, state, new Date());
+    if (due.due === 0) {
+      logLine(`Scheduled backup check (${trigger}): nothing due.`);
+      return { ...empty, message: 'Nothing is due yet.' };
+    }
+    const job = createJobControl();
+    backupJob = job;
+    logLine(`Scheduled backup started (${trigger}): ${due.due} item(s) due.`);
+    sendEvent({ event: 'job-state', job: 'backup', running: true, paused: false });
+    let accessIssue = '';
+    try {
+      const result = await backupGames({
+        destination: saved.destination,
+        games: due.games,
+        emulators: due.emulators,
+        roms: due.roms,
+        clips: due.clips,
+        includeGame: saved.preferences ? saved.preferences.backupIncludeGame !== false : true,
+        includeSaves: saved.preferences ? saved.preferences.backupIncludeSaves !== false : true,
+        isCancelled: job.isCancelled,
+        checkpoint: job.checkpoint,
+        onProgress: (progress) => { if (!headlessScheduled) sendEvent({ event: 'backup-progress', ...progress, paused: job.paused }); },
+        onLog: (message) => {
+          if (!accessIssue && isAccessDenied(message)) accessIssue = String(message);
+          const line = logLine(String(message));
+          if (!headlessScheduled) sendEvent({ event: 'backup-log', message: line });
+        },
+      });
+      if (!result.cancelled) {
+        const next = await scheduleState.load();
+        const nowIso = new Date().toISOString();
+        for (const key of due.dueKeys) next.lastRun[key] = nowIso;
+        next.lastScheduleRun = nowIso;
+        await scheduleState.save(next);
+      }
+      if (result.ok > 0) {
+        saved.lastBackup = new Date().toLocaleString('sv-SE').slice(0, 16);
+        saved.lastInfo = `${result.ok} item(s)`;
+        await settings.save(saved);
+      }
+      logLine(result.cancelled ? `Scheduled backup cancelled. ${result.ok} item(s) completed.` : `Scheduled backup finished. ${result.ok} item(s) copied.`);
+      if (accessIssue) await notifyAdminNeeded({ message: accessIssue });
+      else await notifyJobOutcome('backup', result, `Scheduled backup copied ${result.ok} item(s) to ${result.vault}.`);
+      return { ran: true, due: due.due, ok: result.ok, problems: result.problems, cancelled: result.cancelled, message: result.cancelled ? 'Cancelled.' : `Backed up ${result.ok} item(s).` };
+    } catch (error) {
+      logLine(`Scheduled backup interrupted: ${error.message}`);
+      if (isAccessDenied(error)) await notifyAdminNeeded(error);
+      else await notify({ kind: 'schedule', title: 'Automatic backup interrupted', message: error.message || 'The scheduled backup did not finish. Existing backups are untouched.' });
+      return { ...empty, ran: true, due: due.due, problems: [error.message || String(error)], message: error.message || String(error) };
+    } finally {
+      backupJob = null;
+      sendEvent({ event: 'job-state', job: 'backup', running: false, paused: false });
+    }
+  })();
+  try { return await scheduledRunPromise; }
+  finally { scheduledRunPromise = null; }
+}
+
+function startScheduleTimer(saved) {
+  if (scheduleTimer) { clearInterval(scheduleTimer); scheduleTimer = null; }
+  if (headlessScheduled || !saved || !saved.schedule || !saved.schedule.enabled) return;
+  scheduleTimer = setInterval(() => { void runScheduledBackups('app').catch(() => {}); }, 15 * 60 * 1000);
+  setTimeout(() => { void runScheduledBackups('app').catch(() => {}); }, 5000);
 }
 
 function disposeScanWatchers() {
@@ -263,17 +538,112 @@ function registerIpc() {
 
   ipcMain.handle('husk:app:restartAdmin', async (event) => {
     assertMainWindow(event);
-    const exe = app.isPackaged ? app.getPath('exe') : process.execPath;
-    const args = app.isPackaged ? [] : [app.getAppPath()];
-    const command = restartCommand(exe, args);
-    await new Promise((resolve, reject) => {
-      const child = spawn(command.file, command.args, { detached: true, stdio: 'ignore', windowsHide: true });
-      child.once('error', reject);
-      child.once('spawn', () => { child.unref(); resolve(); });
-    });
-    appLog.add('Restarting Husk as administrator.');
-    setTimeout(() => app.quit(), 500);
-    return { ok: true };
+    const { exe, args } = appExeArgs();
+    // Release the single-instance lock before UAC so the elevated copy can start.
+    try { if (typeof app.releaseSingleInstanceLock === 'function') app.releaseSingleInstanceLock(); } catch { }
+    const result = await restartElevated({ execPath: exe, args });
+    if (result.ok) {
+      logLine('Restarting Husk as administrator.');
+      setTimeout(() => app.quit(), 350);
+      return { ok: true, error: '' };
+    }
+    // Cancelled or failed: keep this instance alive and re-acquire the lock.
+    try { app.requestSingleInstanceLock(); } catch { }
+    logLine(`Restart as administrator was not completed: ${result.error}`);
+    return { ok: false, error: result.error };
+  });
+
+  ipcMain.handle('husk:window:minimize', async (event) => {
+    assertMainWindow(event);
+    if (mainWindow) mainWindow.minimize();
+    return true;
+  });
+
+  ipcMain.handle('husk:window:toggleMaximize', async (event) => {
+    assertMainWindow(event);
+    if (!mainWindow) return { maximized: false };
+    if (mainWindow.isMaximized()) mainWindow.unmaximize(); else mainWindow.maximize();
+    return { maximized: mainWindow.isMaximized() };
+  });
+
+  ipcMain.handle('husk:window:close', async (event) => {
+    assertMainWindow(event);
+    if (mainWindow) mainWindow.close();
+    return true;
+  });
+
+  ipcMain.handle('husk:window:state', async (event) => {
+    assertMainWindow(event);
+    return { maximized: !!(mainWindow && mainWindow.isMaximized()) };
+  });
+
+  ipcMain.handle('husk:notifications:list', async (event) => {
+    assertMainWindow(event);
+    return notifications.list();
+  });
+
+  ipcMain.handle('husk:notifications:markRead', async (event, id) => {
+    assertMainWindow(event);
+    return notifications.markRead(String(id || ''));
+  });
+
+  ipcMain.handle('husk:notifications:markAllRead', async (event) => {
+    assertMainWindow(event);
+    return notifications.markAllRead();
+  });
+
+  ipcMain.handle('husk:notifications:clear', async (event) => {
+    assertMainWindow(event);
+    return notifications.clear();
+  });
+
+  ipcMain.handle('husk:settings:updatePreferences', async (event, patch) => {
+    assertMainWindow(event);
+    const saved = await settings.load();
+    saved.preferences = sanitizePreferences(patch, saved.preferences);
+    await settings.save(saved);
+    return saved;
+  });
+
+  ipcMain.handle('husk:schedule:get', async (event) => {
+    assertMainWindow(event);
+    const saved = await settings.load();
+    const state = await scheduleState.load();
+    let items = [];
+    try { items = libraryItems(await scanLibraryInternal(false)); } catch { items = []; }
+    return { schedule: saved.schedule, state, items, task: lastTaskResult };
+  });
+
+  ipcMain.handle('husk:schedule:save', async (event, payload) => {
+    assertMainWindow(event);
+    const saved = await settings.load();
+    const input = payload && typeof payload === 'object' && payload.schedule ? payload.schedule : payload;
+    const schedule = sanitizeSchedule(input, saved.schedule);
+    if (schedule.enabled && !schedule.createdAt) schedule.createdAt = new Date().toISOString();
+    if (!schedule.enabled) schedule.createdAt = '';
+    saved.schedule = schedule;
+    await settings.save(saved);
+    const task = await syncScheduledTask(saved);
+    startScheduleTimer(saved);
+    logLine(schedule.enabled ? 'Automatic backups enabled.' : 'Automatic backups disabled.');
+    return { schedule, state: await scheduleState.load(), task };
+  });
+
+  ipcMain.handle('husk:schedule:runNow', async (event) => {
+    assertMainWindow(event);
+    return runScheduledBackups('manual');
+  });
+
+  ipcMain.handle('husk:updates:check', async (event) => {
+    assertMainWindow(event);
+    return runAutoUpdateCheck(true);
+  });
+
+  ipcMain.handle('husk:updates:openRelease', async (event, url) => {
+    assertMainWindow(event);
+    const target = typeof url === 'string' && /^https:\/\/github\.com\/Ice54\/Husk(\/|$)/i.test(url) ? url : 'https://github.com/Ice54/Husk/releases';
+    await shell.openExternal(target);
+    return true;
   });
 
   ipcMain.handle('husk:drives:list', async (event) => {
@@ -289,45 +659,7 @@ function registerIpc() {
   ipcMain.handle('husk:library:scan', async (event, options) => {
     assertMainWindow(event);
     const force = !!(options && options.force);
-    const saved = await settings.load();
-    const drives = (await listDrives()).filter((drive) => drive.ready).map((drive) => drive.root);
-    const signature = scoreDriveSignature(drives);
-    const fingerprint = JSON.stringify({ scanner: scanVersion, folders: saved.folders, destination: saved.destination, drives: signature });
-    if (!force) {
-      const cached = await scanCache.load(fingerprint);
-      if (cached) {
-        updateScanWatchers(cached.watchPaths || []);
-        return {
-          games: cached.games || [], emulators: cached.emulators || [], roms: cached.roms || [], clips: cached.clips || [],
-          notes: cached.notes || [], watchPaths: cached.watchPaths || [], steamRoot: cached.steamRoot || '',
-          cached: true, scannedAt: cached.savedUtc,
-        };
-      }
-    }
-
-    const paths = defaultPaths();
-    sendEvent({ event: 'scan-progress', stage: 'Scanning games, emulators, ROMs, and clips…' });
-    let gameResult = { games: [], notes: [], watchPaths: [], steamRoot: '' };
-    try { gameResult = await scanGames({ drives, paths, customFolders: saved.folders.games }); }
-    catch (error) { gameResult = { games: [], notes: [`Game scan problem: ${error.message}`], watchPaths: [], steamRoot: '' }; }
-    sendEvent({ event: 'scan-progress', stage: 'Scanning emulators…' });
-    let emulators = [];
-    try { emulators = await scanEmulators({ drives, paths, customFolders: saved.folders.emulators }); }
-    catch (error) { gameResult.notes.push(`Emulator scan problem: ${error.message}`); }
-    sendEvent({ event: 'scan-progress', stage: 'Scanning ROM folders…' });
-    let roms = [];
-    try { roms = await scanRoms({ drives, paths, customFolders: saved.folders.roms }); }
-    catch (error) { gameResult.notes.push(`ROM scan problem: ${error.message}`); }
-    sendEvent({ event: 'scan-progress', stage: 'Scanning clips and screenshots…' });
-    let clips = [];
-    try { clips = await scanClips({ paths, customFolders: saved.folders.clips }); }
-    catch (error) { gameResult.notes.push(`Clip scan problem: ${error.message}`); }
-
-    const result = { games: gameResult.games, emulators, roms, clips, notes: gameResult.notes, watchPaths: gameResult.watchPaths, steamRoot: gameResult.steamRoot };
-    const savedCache = await scanCache.save(fingerprint, signature, result);
-    updateScanWatchers(result.watchPaths);
-    sendEvent({ event: 'scan-progress', stage: `Found ${result.games.length} game(s), ${emulators.length} emulator(s), ${roms.length} ROM(s), ${clips.length} clip group(s).`, done: true });
-    return { ...result, cached: false, scannedAt: savedCache.savedUtc };
+    return scanLibraryInternal(force);
   });
 
   ipcMain.handle('husk:art:get', async (event, request) => {
@@ -497,6 +829,7 @@ function registerIpc() {
     backupJob = job;
     logLine(`Backup started: ${games.length} game(s), ${emulators.length} emulator(s), ${roms.length} ROM(s), ${clips.length} clip folder(s).`);
     sendEvent({ event: 'job-state', job: 'backup', running: true, paused: false });
+    let accessIssue = '';
     try {
       const result = await backupGames({
         destination: saved.destination,
@@ -510,7 +843,11 @@ function registerIpc() {
         isCancelled: job.isCancelled,
         checkpoint: job.checkpoint,
         onProgress: (progress) => sendEvent({ event: 'backup-progress', ...progress, paused: job.paused }),
-        onLog: (message) => { const line = logLine(String(message)); sendEvent({ event: 'backup-log', message: line }); },
+        onLog: (message) => {
+          if (!accessIssue && isAccessDenied(message)) accessIssue = String(message);
+          const line = logLine(String(message));
+          sendEvent({ event: 'backup-log', message: line });
+        },
       });
       if (!result.cancelled && result.ok > 0) {
         saved.lastBackup = new Date().toLocaleString('sv-SE').slice(0, 16);
@@ -518,7 +855,13 @@ function registerIpc() {
         await settings.save(saved);
       }
       logLine(result.cancelled ? `Backup cancelled. ${result.ok} item(s) completed.` : `Backup finished. ${result.ok} item(s) copied.`);
+      if (accessIssue) await notifyAdminNeeded({ message: accessIssue });
+      else await notifyJobOutcome('backup', result, `Copied ${result.ok} item(s) to ${result.vault}.`);
       return result;
+    } catch (error) {
+      if (isAccessDenied(error)) await notifyAdminNeeded(error);
+      else await notify({ kind: 'job', title: 'Backup interrupted', message: error && error.message ? error.message : 'The backup did not finish.' });
+      throw error;
     } finally {
       backupJob = null;
       sendEvent({ event: 'job-state', job: 'backup', running: false, paused: false });
@@ -575,6 +918,7 @@ function registerIpc() {
     restoreJob = job;
     logLine(`Restore started: ${directories.length} backup(s).`);
     sendEvent({ event: 'job-state', job: 'restore', running: true, paused: false });
+    let accessIssue = '';
     try {
       const currentSteam = await findSteamRoot();
       const result = await restoreBackups({
@@ -590,10 +934,21 @@ function registerIpc() {
         isCancelled: job.isCancelled,
         checkpoint: job.checkpoint,
         onProgress: (progress) => sendEvent({ event: 'restore-progress', ...progress, paused: job.paused }),
-        onLog: (message) => { const line = logLine(String(message)); sendEvent({ event: 'restore-log', message: line }); },
+        onLog: (message) => {
+          if (!accessIssue && isAccessDenied(message)) accessIssue = String(message);
+          const line = logLine(String(message));
+          sendEvent({ event: 'restore-log', message: line });
+        },
       });
       logLine(result.cancelled ? `Restore cancelled. ${result.ok} item(s) completed.` : `Restore finished. ${result.ok} item(s) restored.`);
+      const extra = result.safetyRoot ? ` Existing data was copied to ${result.safetyRoot} first.` : '';
+      if (accessIssue) await notifyAdminNeeded({ message: accessIssue });
+      else await notifyJobOutcome('restore', result, `Restored ${result.ok} item(s).${extra}`);
       return result;
+    } catch (error) {
+      if (isAccessDenied(error)) await notifyAdminNeeded(error);
+      else await notify({ kind: 'job', title: 'Restore interrupted', message: error && error.message ? error.message : 'The restore did not finish.' });
+      throw error;
     } finally {
       restoreJob = null;
       sendEvent({ event: 'job-state', job: 'restore', running: false, paused: false });
@@ -717,6 +1072,7 @@ async function createWindow() {
     minHeight: 640,
     backgroundColor: '#141312',
     title: 'Husk',
+    frame: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -724,6 +1080,12 @@ async function createWindow() {
       sandbox: true,
     },
   });
+
+  const pushWindowState = () => sendEvent({ event: 'window-state', maximized: !!(mainWindow && mainWindow.isMaximized()) });
+  mainWindow.on('maximize', pushWindowState);
+  mainWindow.on('unmaximize', pushWindowState);
+  mainWindow.on('enter-full-screen', pushWindowState);
+  mainWindow.on('leave-full-screen', pushWindowState);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) shell.openExternal(url);
@@ -743,16 +1105,46 @@ async function createWindow() {
   else await mainWindow.loadFile(path.join(app.getAppPath(), 'out', 'index.html'));
 }
 
-app.whenReady().then(async () => {
-  await migrateLegacyAppData();
-  protocol.handle('husk-media', createMediaHandler((target) => mediaAllowlist.has(target)));
-  registerIpc();
-  await settings.load();
-  await createWindow();
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
-}).catch((error) => {
-  dialog.showErrorBox('Husk failed to start', error && error.message ? error.message : String(error));
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
   app.quit();
-});
+} else {
+  app.on('second-instance', (_event, argv) => {
+    if (Array.isArray(argv) && argv.includes('--scheduled-backup')) {
+      void runScheduledBackups('task').catch(() => {});
+      return;
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+
+  app.whenReady().then(async () => {
+    await migrateLegacyAppData();
+    protocol.handle('husk-media', createMediaHandler((target) => mediaAllowlist.has(target)));
+    registerIpc();
+    const saved = await settings.load();
+    if (headlessScheduled) {
+      try { await runScheduledBackups('task'); }
+      catch (error) { logLine(`Scheduled backup failed: ${error && error.message ? error.message : error}`); }
+      disposeScanWatchers();
+      app.quit();
+      return;
+    }
+    Menu.setApplicationMenu(null);
+    await createWindow();
+    startScheduleTimer(saved);
+    void syncScheduledTask(saved).catch(() => {});
+    if (saved.preferences && saved.preferences.autoCheckUpdates !== false) {
+      setTimeout(() => { void runAutoUpdateCheck(false).catch(() => {}); }, 4000);
+    }
+    app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+  }).catch((error) => {
+    dialog.showErrorBox('Husk failed to start', error && error.message ? error.message : String(error));
+    app.quit();
+  });
+}
 
 app.on('window-all-closed', () => { disposeScanWatchers(); if (process.platform !== 'darwin') app.quit(); });

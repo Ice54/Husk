@@ -1,8 +1,75 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
+function defaultPreferences() {
+  return {
+    theme: 'dark',
+    startupPage: 'home',
+    lastPage: 'home',
+    backupIncludeGame: true,
+    backupIncludeSaves: true,
+    restoreSafety: true,
+    confirmRestore: true,
+    autoCheckUpdates: true,
+  };
+}
+
+function defaultSchedule() {
+  return {
+    enabled: false,
+    frequency: 'monthly',
+    intervalDays: 30,
+    dayOfWeek: 1,
+    dayOfMonth: 1,
+    time: '02:00',
+    runWhenClosed: false,
+    createdAt: '',
+    categories: { games: 'inherit', emulators: 'inherit', roms: 'inherit', clips: 'inherit' },
+    overrides: {},
+  };
+}
+
 function emptySettings() {
-  return { destination: '', lastBackup: '', lastInfo: '', gridKey: '', folders: { games: [], emulators: [], roms: [], clips: [] } };
+  return {
+    destination: '',
+    lastBackup: '',
+    lastInfo: '',
+    gridKey: '',
+    folders: { games: [], emulators: [], roms: [], clips: [] },
+    preferences: defaultPreferences(),
+    schedule: defaultSchedule(),
+  };
+}
+
+function normalizeSettings(parsed) {
+  const defaults = emptySettings();
+  const source = parsed && typeof parsed === 'object' ? parsed : {};
+  const folders = source.folders && typeof source.folders === 'object' ? source.folders : {};
+  return {
+    ...defaults,
+    ...source,
+    folders: {
+      games: Array.isArray(folders.games) ? folders.games : defaults.folders.games,
+      emulators: Array.isArray(folders.emulators) ? folders.emulators : defaults.folders.emulators,
+      roms: Array.isArray(folders.roms) ? folders.roms : defaults.folders.roms,
+      clips: Array.isArray(folders.clips) ? folders.clips : defaults.folders.clips,
+    },
+    preferences: {
+      ...defaults.preferences,
+      ...(source.preferences && typeof source.preferences === 'object' ? source.preferences : {}),
+    },
+    schedule: {
+      ...defaults.schedule,
+      ...(source.schedule && typeof source.schedule === 'object' ? source.schedule : {}),
+      categories: {
+        ...defaults.schedule.categories,
+        ...(source.schedule && source.schedule.categories && typeof source.schedule.categories === 'object' ? source.schedule.categories : {}),
+      },
+      overrides: source.schedule && source.schedule.overrides && typeof source.schedule.overrides === 'object' && !Array.isArray(source.schedule.overrides)
+        ? source.schedule.overrides
+        : {},
+    },
+  };
 }
 
 function parseLegacy(text) {
@@ -44,17 +111,16 @@ function createSettingsStore(userData, appData) {
           return migrated;
         } catch { return emptySettings(); }
       }
-      const defaults = emptySettings();
-      return { ...defaults, ...parsed, folders: { ...defaults.folders, ...(parsed.folders || {}) } };
+      return normalizeSettings(parsed);
     },
     async save(settings) {
       await fs.mkdir(userData, { recursive: true });
       const temp = file + '.tmp';
-      await fs.writeFile(temp, JSON.stringify(settings, null, 2), 'utf8');
+      await fs.writeFile(temp, JSON.stringify(normalizeSettings(settings), null, 2), 'utf8');
       await fs.rename(temp, file);
-      return settings;
+      return normalizeSettings(settings);
     },
   };
 }
 
-module.exports = { createSettingsStore, emptySettings, parseLegacy };
+module.exports = { createSettingsStore, emptySettings, parseLegacy, normalizeSettings, defaultPreferences, defaultSchedule };
