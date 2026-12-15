@@ -43,8 +43,9 @@ Each backup item has a `manifest.json` used by Restore, an `_about.txt`, and the
 
 ```text
 desktop/       Next.js/React + Electron/Node desktop target (primary)
-requests/     Frontend-to-backend API request queue
+requests/     Frontend-to-backend API request queue and request/work logs
 .github/      Build and release workflows
+HISTORY.md     Complete project history and timeline (old C# app -> desktop port)
 ```
 
 The desktop target is separate: `desktop/src/` is the React renderer only; `desktop/electron/` is the local Node process behind a context-isolated preload IPC bridge. Keep UI-only work in the renderer. If a UI needs backend behavior, add a request to [`requests/FRONTEND_BACKEND.md`](requests/FRONTEND_BACKEND.md) with the proposed contract and acceptance criteria. See [`CONTRIBUTING.md`](CONTRIBUTING.md).

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-15 (project history and timeline)
+
+### Added
+- `HISTORY.md`: complete narrative history/timeline of Husk — GameVault origin, C# WinForms/WebView2 phases, multi-agent coordination setup, the Electron/Next.js desktop port, installer/CI switch, real-data validation, and the removal of the legacy C# app — plus architecture decisions, request/work-log index, verification ledger, and known gaps/roadmap. Linked from `README.md`.
+
 ## 2026-12-14 (desktop Next.js/Electron port)
 
 ### Added

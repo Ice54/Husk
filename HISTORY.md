@@ -1,0 +1,244 @@
+# Husk — complete history and timeline
+
+This is the long-form record of how Husk got from a small C# WinForms app called GameVault to the Windows Electron/Next.js desktop app that exists today. It pulls together the owner's requests (`requests/REQUEST_LOG.md`), the agents' work log (`requests/WORK_LOG.md`), the changelog (`CHANGELOG.md`), and the git history into one readable narrative.
+
+- **Current state:** desktop-only (Electron + Next.js/React + local Node services), version `0.3.0`, last commit `5c79973` (2026-12-15).
+- **Legacy C# app status:** removed from the working tree in `5c79973`; the last complete C# version is in git history at `6b5b325`.
+- **History sources:** `git log`, `requests/REQUEST_LOG.md`, `requests/WORK_LOG.md`, `CHANGELOG.md` (all kept; this file is a synthesis, not a replacement).
+
+---
+
+## At a glance
+
+| Area | Today |
+| --- | --- |
+| App shell | Electron main process + static-exported Next.js App Router UI (React 19) |
+| Backend | Local Node services in `desktop/electron/services/`, exposed over typed `window.husk` preload IPC |
+| Renderer boundary | No Node/Electron imports; context isolation on, `nodeIntegration` off, `sandbox` on |
+| Data scope | PC games and saves, emulators, ROMs, and clips (scanners, art, backup, restore, verify) |
+| Backup format | Legacy `Husk\PC Games|Emulators|ROMs|Clips` layout, `manifest.json`, `_about.txt`, `_integrity.jsonl.gz` |
+| Legacy compatibility | Reads legacy `GameVault` backup folders/manifests and `%AppData%\GameVault` settings; manifests with UTF-8 BOM tolerated |
+| Packaging | `npm run dist:portable` and `npm run dist:installer` → `desktop/release/Husk-Setup.exe` + `desktop/release/portable` |
+| CI/release | `.github/workflows/build.yml` and `release.yml` build/test/package only the desktop target; `v*` tags publish installer + portable zip |
+| Tests | `npm test` — 52 passing, plus `npm run typecheck` and `npm run build` |
+| Local data | Caches/logs in `%AppData%\Husk`; no telemetry; network only for optional cover art and consent-based FFmpeg download |
+
+---
+
+## Timeline
+
+### 0. Origin: GameVault (before / around 2026-12-06)
+
+- **Commit `109d5ed` — Initial commit (2026-12-06).**
+  A C# WinForms application (`src/`) that backed up and restored Windows PC gaming data: games and saves across launchers, emulators, ROMs, and clips.
+- **Rename and GitHub readiness (owner request R-001, work entry W-001).**
+  The project was renamed **GameVault → Husk** (GameVault was already used by several GitHub projects; names like Packrat were considered before Husk was chosen). Added README, MIT `LICENSE`, `.gitignore`, issue/PR templates, `CONTRIBUTING.md`, `CHANGELOG.md`, CI build + release workflows, and GitHub metadata guidance.
+- **Publishing (R-002).**
+  The repo was pushed to `Ice54/Husk`; an initial GitHub placeholder commit was replaced with `--force-with-lease`.
+
+### 1. C# app hardening and UI replacement (2026-12)
+
+This phase turned the WinForms app into a WebView2-hosted HTML UI and made it usable day to day. Most of it happened before the multi-agent logs existed and was later backfilled into `WORK_LOG.md` as W-001…W-004.
+
+- **New UI (R-003, W-002).**
+  The old WinForms interface was replaced by an HTML/CSS/JS UI in a WebView2 window with Home, Library, Restore, Activity, and Settings pages, a details dialog, and a progress dock. Dark warm palette with an amber accent. The C# side became a thin JSON bridge: page sends `{ "cmd": ... }`, C# emits `{ "evt": ... }`. Covers were served from `https://husk.app/art/...`.
+- **Windows installer (R-004, W-002).**
+  Added `installer/Husk.iss` (Inno Setup, installed WebView2 Runtime when missing), `installer/build-installer.bat`, CI workflow updates, and a `build.bat` that downloaded the WebView2 libraries.
+- **UI previews and walkthrough (R-005, W-002).**
+  Screenshots of every page from mock data plus a written summary.
+- **Responsiveness and theming fixes (R-006, W-003).**
+  Drive reads, free-space checks, cover-art encoding, and backup pre-checks moved off the UI thread; page updates coalesced; a UI-stall watchdog logged to `husk.log`; WebView2 page auto-reload; dark title bar; in-page confirm/notice dialogs replaced Windows message boxes; clip player palette aligned.
+- **Additional C#-era work recorded later (W-004, commit `a5abaf1`).**
+  Startup scan cache (`backend/ScanCache.cs`), compressed integrity inventory and read-only verification (`backend/Integrity.cs`, Restore "Verify selected"), scan generations to ignore stale results, folder watchers, scan serialization, a clip-player rewrite (`backend/ClipBrowser.cs`), and the first Electron/Next.js experiment under `desktop/`.
+  The repository was reshuffled into `backend/` (C#), `frontend/` (UI), and `desktop/` (the new port).
+  **Commit `a5abaf1` — "Organize project and add backup verification" (2026-12-12):** the main organizational checkpoint for this phase.
+
+### 2. Multi-agent coordination (2026-12-12)
+
+- **R-007 / W-005:** owner established the working agreement — Claude is the main frontend developer, occasionally helps on the backend, and every owner request must be recorded in a shared request log.
+- **R-008:** explained ways to run Claude within OpenCode, and the option of a shared work log.
+- **R-009:** created the coordination files still used today:
+  - `requests/REQUEST_LOG.md` — chronological owner requests `R-###`, never deleted; only Status/Result update.
+  - `requests/WORK_LOG.md` — append-only agent work log `W-###` with file locks for in-progress work.
+  - `AGENTS.md` — rules for OpenCode and other agents; default ownership (Claude → `desktop/src/`, OpenCode → `desktop/electron/`).
+  - `requests/FRONTEND_BACKEND.md` — handoff queue (`FE-###`) when UI work needs backend capability.
+
+### 3. Desktop target foundations (2026-12-12)
+
+The Electron/Next.js app under `desktop/` grew from a preview into the future primary target.
+
+- **Commit `70fd38b` — "Add Next.js/Electron desktop app with backup discovery and verification" (2026-12-12 14:19).**
+  - Static-exported Next.js App Router + React renderer.
+  - Electron main process with preload bridge (`window.husk`), narrow typed IPC (`desktop/src/types/husk.d.ts`).
+  - Local Node services for settings (including `%AppData%\GameVault` migration/persistence), drive listing, destination selection, backup discovery, and read-only verification.
+  - `desktop/scripts/dev.cjs`, `desktop/scripts/package-win.cjs`, base unit tests.
+- **Commit `733dafe` — "Port game scanning and scan cache to the desktop app" (2026-12-12 14:25).**
+  Game scanning (Steam, Epic, known folders, etc.), scan result caching, scan-cache tests.
+- **Commit `259aa1e` — "Add registry game scans, save-folder matching, and scan cache versioning" (2026-12-12 14:29).**
+  Registry-based scans for GOG/Ubisoft/EA, general save-folder matching under usual Windows save roots, and versioned scan cache entries.
+
+### 4. Full desktop feature port (2026-12-13 – 2026-12-14)
+
+Owner request **R-010** ("complete the react and nodejs transfer") drove the main porting work; **R-011** ("finish what is left…") covered the completion pass.
+
+#### 4.1 Library, Clips, art, scanning, and multi-kind backup
+
+- **Commit `a0c9490` — "Port full legacy Library, Clips page, art and multi-kind backup to desktop app" (2026-12-13 19:13; W-006).**
+  - **Library parity:** Games / Emulators / ROMs cover grid with provider, console, and franchise grouping; search; select all shown / clear; rescan; add folder; 168px covers with legacy aspect and check overlay; badge/initial placeholders; detail modal with per-save/component checkboxes and "Add to backup".
+  - **Clips moved out of Library tabs** into their own sidebar page: grouped clip cards, thumbnails, file-list modal, open/reveal, search, rescan, add folder.
+  - **Scanners:** emulators (definitions and AppData/Documents data dirs ported from `backend/Emulators.cs`), ROMs (system/extension/hint tables, cue/zip/iso handling, saves, franchises), clips (NVIDIA ShadowPlay, Xbox Game Bar, manual roots, sidecar audio).
+  - **Art service:** ports legacy HTTP lookup (Steam CDN + store search, SteamGridDB with `gridKey`, libretro boxart), adds Electron file icons/video thumbnails, cached under `%AppData%\Husk\art` with a 3-day negative cache.
+  - **Backup writer:** writes legacy `Husk\PC Games|Emulators|ROMs|Clips` layout with `Emulators\<Emulator>\program|dataN`, `ROMs\<Console>\<Franchise>`, `Clips\<Game>\files`, manifests, `_about.txt`, `_catalog.txt`, and compressed `_integrity.jsonl.gz` inventories.
+  - **Scan cache:** version 2 / scanner version 3 stores all four kinds.
+  - Verified with 33 tests, typecheck, build, portable package, and a packaged-app CDP smoke against the real machine (60 games in 6 provider groups, 6 emulators, 26 clip folders, art as data URLs, modal/selection flows).
+
+#### 4.2 Restore for all four kinds
+
+- **Commit `13fdef4` — "Port restore for games, emulators, ROMs and clips to desktop app" (2026-12-13 19:35; W-007).**
+  - Ported `RunRestore` / `RestoreGame` / `RestoreSaves` / `RestoreEmulator` / `RestoreRoms`.
+  - Reads Husk and legacy GameVault manifests (UTF-8 BOM tolerated); original or custom destination.
+  - Steam games → `<chosen>\steamapps\common\<folder>` with `appmanifest_*.acf`; Epic games rewrite the manifest in `%ProgramData%\Epic\EpicGamesLauncher\Data\Manifests`; other games → `<chosen>\<folder>`.
+  - Emulator program folders may go to a custom folder while settings/saves/firmware return to their original paths.
+  - ROMs restore to recorded original paths, or fall back to `Documents\Husk ROMs\<System>` when the original drive is missing; custom restores use `<chosen>\<System>\<Franchise>`.
+  - Clips restore their `files` folder to the recorded original folder.
+  - Safety copies of existing saves/settings can be written to `Documents\Husk Restore Safety\<timestamp>\...` first.
+  - Manifest paths confined inside the backup folder; restoring into the backup itself refused.
+  - Restore page gained original/custom target radios, folder picker, game/data and safety toggles, progress meter with Cancel, and launcher-specific result guidance.
+  - Tests grew to 41; packaged-app smoke found a synthetic backup and restored it to its recorded original path; direct IPC restore to a custom folder succeeded.
+
+#### 4.3 Clip playback, multi-track audio, per-track volume controls, export, FFmpeg
+
+Owner request: "give liek volum bars for both audio tracks and make it an option".
+
+- **Commit `261ba1b` — "Add desktop clip playback with multi-track audio controls" (2026-12-14 20:15; W-009).**
+  - Added a privileged local `husk-media://local/<encoded-path>` protocol with byte-range support and an allowlist (only clip files returned by `husk:clips:files` are served). This fixed the packaged `MEDIA_ELEMENT_ERROR` playback failure.
+  - Added `desktop/electron/services/media.cjs` and `desktop/electron/services/ffmpeg.cjs`.
+  - FFmpeg probes/extracts embedded audio tracks into cached local M4A files and can mix tracks for trim export; FFmpeg download on demand from the official gyan.dev essentials build (same source as the old C# app), after consent.
+  - Clip player UI: play/pause, seek, ±5s, frame step, playback speed, master volume/mute, mark IN/OUT, "Show in folder".
+  - **Per-track volume controls option:** "Per-track audio levels" shows a volume slider per extracted track, synced with the video; turning it off falls back to the video's default audio.
+  - Trim export (MP4 copy applying selected track volumes) and frame capture (PNG). Originals are never modified.
+  - Verified 45 tests, typecheck, build, portable package, plus packaged-app CDP smoke with a real clip (range request 206, two-track clip with two synced audio elements and per-track sliders, frame save produced a PNG).
+
+#### 4.4 Pause/resume/cancel, activity, settings, clip delete, watchers
+
+- **Commit `4944948` — "Complete desktop port controls, settings, and activity" (2026-12-14 20:38; W-010 finishing W-008's slice).**
+  - Shared job control (`desktop/electron/services/job-control.cjs`) wired into backup/restore services and IPC: **pause, resume, cancel**, with checkpoints in the copy loops.
+  - **Activity page** backed by `%AppData%\Husk\logs\husk.log` (`app-log.cjs`) with refresh/clear/open; job start/progress/pause/cancel events recorded.
+  - **Settings page:** save/clear SteamGridDB key, clear cached art, add/remove library folders for all four kinds, open Husk data folder.
+  - **Clip delete:** move clip + sidecar `.json`/`.txt` files to the Recycle Bin from the player (confirmation required; blocked while a backup/restore is running; paths constrained to the selected clip folder).
+- **Commit `6b5b325` — "Fix desktop main IPC syntax and polish clip/library UX" (2026-12-14 20:51).**
+  - Closed the `registerIpc` block syntax fix in `desktop/electron/main.cjs`.
+  - Clip delete switched to Recycle Bin (`shell.trashItem`) instead of permanent delete.
+  - Watchers for scanned library folders notify the UI when folders change, so new installs/clips prompt for a rescan.
+  - Small UI string/layout cleanups.
+  - This is the last commit containing the C# app.
+
+### 5. Desktop becomes the only build target (2026-12-14 – 2026-12-15)
+
+Owner request **R-012**: "is it ported like can we delte the c++ build or whatever it was" → agreed plan to ship the installer + CI first, validate, then remove the C# app. Work logged as **W-011**.
+
+- **Commit `5c79973` — "Make the desktop app the only build target" (2026-12-15 17:12).**
+  - **Installer:** `desktop/installer/Husk.iss`, `desktop/scripts/dist-installer.cjs`, `npm run dist:installer` → `desktop/release/Husk-Setup.exe` + `desktop/release/portable`. Reuses the old C# installer AppId `{6F0B3A52-8C1D-4E77-A3B9-2D5E7C41F9A6}` so an existing install upgrades in place; removes the old WebView2 Runtime DLLs via `[InstallDelete]` (Electron bundles Chromium).
+  - **CI/release switch:** `.github/workflows/build.yml` and `release.yml` run tests, typecheck, build, portable package, and installer on `windows-latest`; `v*` tags publish `Husk-Setup.exe` + `Husk-portable.zip`. All C# jobs removed.
+  - **Restart as administrator:** new `desktop/electron/services/windows-admin.cjs` (elevation probe via `net session`, relaunch via PowerShell `Start-Process -Verb RunAs`), IPC `husk:app:isAdmin` / `husk:app:restartAdmin`, `admin` flag in app state, sidebar shows "Administrator" or a restart button.
+  - **Real validation:**
+    - End-to-end backup + restore of owner data: Epic game (`Crashlands`, ~130 MB), mGBA emulator (~107 MB), clip folder (`Content Warning`, ~5.2 MB), small GBA ROM, and a real 5,611,009,601-byte Switch ROM (`Super Mario Odyssey.nsp`) restored to a custom folder with identical size and zero problems.
+    - Installer compiled with Inno Setup 7.1.1 and validated via a silent install to a temp folder: `Husk.exe`, Chromium/Electron files, and `resources/app` present; no WebView2 DLLs.
+  - **Legacy C# app removed:** deleted `backend/` (14 files), `frontend/` (`index.html`, `ui.css`, `ui.js`), `build.bat`, and `installer/` — ~8,358 lines removed. Old code remains recoverable in git history at `6b5b325`.
+  - Cleaned `.gitignore`; rewrote `README.md`, `CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, `desktop/README.md`, `CHANGELOG.md`; updated request/work logs; removed stale "use the current C# Husk build" UI text.
+  - Verification: 52 tests (including 5 new `windows-admin.test.cjs` tests), typecheck, build, `node --check`, `dist:installer`, real large-ROM restore.
+
+### 6. History consolidation (2026-12-15)
+
+- **R-013 / W-012:** added this `HISTORY.md` timeline and linked it from the README and docs, so the story of what changed, what was needed, and what remains is in one place.
+
+---
+
+## Architecture and design decisions (why things are the way they are)
+
+1. **Electron + Next.js static export, not WebView2.**
+   Early React exploration moved the UI to a local Electron shell with a statically exported Next.js App Router renderer (React 19). Electron bundles Chromium, removing the WebView2 dependency the C# build shipped and installed.
+2. **Local Node backend behind narrow typed IPC.**
+   `desktop/electron/main.cjs` owns windows, dialogs, filesystem access, and IPC validation. `desktop/electron/preload.cjs` exposes only `window.husk`; `desktop/src/types/husk.d.ts` is the renderer contract. The renderer never imports Node, Electron, or native APIs; context isolation stays on, `nodeIntegration` off, `sandbox` on.
+3. **Local-first, no uploads.**
+   Game/save/ROM/clip data never leaves the machine. Network is used only for optional cover art (Steam CDN, SteamGridDB, libretro) and FFmpeg download after consent. No telemetry.
+4. **Legacy compatibility is a hard constraint.**
+   Backup layout (`Husk\PC Games|Emulators|ROMs|Clips\...`), manifest fields, `_about.txt`, `_catalog.txt`, and compressed `_integrity.jsonl.gz` match legacy Husk/GameVault behavior. Legacy `GameVault` backup folders/manifests and `%AppData%\GameVault` settings are still read (including UTF-8 BOM manifests).
+5. **Scans must never hang the UI.**
+   Scanning is serialized against a non-blocking UI, cached in gzip JSON at `%AppData%\Husk\scan-cache.json.gz` (24h TTL + fingerprint; cache version 2, scanner version 3), low-priority, and invalidated by watchers on library folders and drive changes. Scan generations ignore stale results.
+6. **Media only through an allowlisted protocol.**
+   Clip playback uses `husk-media://local/<encoded-path>` with byte ranges and an allowlist built from `husk:clips:files`. FFmpeg extracts/mixes audio locally into cached files; originals are never modified. Per-track volume controls are an opt-in mixing mode.
+7. **Transfers are controllable.**
+   Backup/restore share `job-control.cjs` for pause/resume/cancel (checkpointed at file copies). Restore validates that manifest paths stay inside the backup folder and refuses to restore into the backup itself; optional safety copies protect existing saves.
+8. **One installer, upgrade-in-place.**
+   The new Inno Setup installer reuses the old AppId so existing Husk/GameVault-era installs upgrade over the old directory and remove obsolete WebView2 files. Privileges require lowest by default, with an override dialog.
+9. **Same build in CI and local.**
+   `npm test`, `npm run typecheck`, `npm run build`, `npm run dist:portable`, and `npm run dist:installer` are the whole pipeline; CI runs them on `windows-latest` and releases on `v*` tags.
+
+---
+
+## Request and work-log index
+
+| Request | Summary | Status | Work entry |
+| --- | --- | --- | --- |
+| R-001 | Read CLAUDE.md, rename project, make repo GitHub-ready | Done | W-001 |
+| R-002 | Push project to GitHub | Done | W-001 |
+| R-003 | Replace old UI with a better frontend | Done | W-002 |
+| R-004 | Allow an installer; work directly in `D:\Desktop\Husk` | Done | W-002 |
+| R-005 | Show UI screenshots and explain changes | Done | W-002 |
+| R-006 | Fix lag/"Not Responding" and apply theme everywhere | Done (needs real-world confirmation) | W-003 |
+| R-007 | Re-read folder, confirm context, start request log | Done | W-005 |
+| R-008 | How to add Claude to OpenCode | Done | W-005 |
+| R-009 | Code with Claude + OpenCode together, each logging work | Done | W-005 |
+| R-010 | Complete React/Node.js transfer (`desktop/`) | Done | W-004, W-006, W-007, W-009 |
+| R-011 | See what changed, finish the port, leave a handoff note | Done | W-008, W-010 |
+| R-012 | Make desktop the real build and delete the C# app | Done | W-011 |
+| R-013 | Write complete history/timeline of the project | Done | W-012 |
+
+Notes on older entries:
+- W-004 in `WORK_LOG.md` was written by Claude observing an earlier unlogged slice; later entries (W-006+) cover the same files from the OpenCode side.
+- W-008 in `WORK_LOG.md` remained marked `In progress` after Claude's session ended; its slice was finished in W-010.
+- R-010/R-011 in `REQUEST_LOG.md` were originally marked `In progress`; the remaining slices completed in W-009/W-010/W-011.
+
+---
+
+## Verification ledger
+
+### Verified (in this repo, as recorded)
+
+- **`npm test`:** 52 tests passing at `5c79973`, covering settings migration, drives, backup discovery/verification, scanners (games/emulators/ROMs/clips), art cache keys, backup writing, restore for all four kinds, Steam/Epic restore details, scan cache, job control, media protocol, FFmpeg helpers, and Windows admin behavior — all using disposable temp folders.
+- **TypeScript/build:** `npm run typecheck` and `npm run build` pass.
+- **Packaging:** `npm run dist:portable` and `npm run dist:installer` pass; installer compiled with Inno Setup 7.1.1 and silently installed into a temp folder with expected files and no WebView2 DLLs.
+- **Packaged-app smoke tests (CDP):** Library rendering/groups/modal/selection, Clips page, Settings/Activity/Backup/Restore pages, and real clip playback with two audio tracks and per-track sliders; frame capture produced a PNG.
+- **Real data validation:** backup + restore of an Epic game (Crashlands ~130 MB), mGBA (~107 MB), clip folder (Content Warning ~5.2 MB), a small GBA ROM, and a 5,611,009,601-byte Switch ROM (Super Mario Odyssey `.nsp`) to a custom folder with matching restored size and zero problems.
+
+### Not verified yet
+
+- Running the **installed** app end-to-end on a clean Windows machine (including uninstall and upgrade over an old C# install).
+- Triggering **Restart as administrator** from a non-elevated shell on the target machine.
+- Huge 13–99 GB game restores on real data (disk-constrained here; the 5–16 GB ROM path is proven).
+- Low-priority/resume behavior (`.gvpart`-style partial handling) for backup/restore.
+- All clip codecs and long-running backup/restore jobs on slow/NAS destinations.
+- **Code signing:** the installer/executable is unsigned and will trigger SmartScreen warnings until signed.
+
+---
+
+## Known gaps and roadmap
+
+1. Validate on a clean Windows machine: install, launch, uninstall, upgrade from the old C# install, admin relaunch.
+2. Consider code signing the installer and executable.
+3. Real large-game (13–99 GB) restore validation.
+4. Resume/partial-file behavior and low-priority I/O for backup/restore are still open; pause/resume/cancel checkpoints exist.
+5. Additional reliability work: scan cache invalidation review, migration tests, disposable end-to-end comparison against recorded legacy layouts, inventory metadata-walk timing on large/slow NAS backups, restore conflict preview, dated save versions/retention, scheduled backups.
+6. Keep `README.md`, `CONTRIBUTING.md`, `CLAUDE.md`, `CHANGELOG.md`, and this history consistent with actual behavior.
+
+---
+
+## Where to look in the repo
+
+- `requests/REQUEST_LOG.md` — every owner request, in order, with statuses.
+- `requests/WORK_LOG.md` — append-only agent work log with file locks and verification notes.
+- `requests/FRONTEND_BACKEND.md` — frontend→backend handoff queue.
+- `CHANGELOG.md` — dated, user-facing change notes.
+- `desktop/` — the only build target (`desktop/src` renderer, `desktop/electron` Node backend/preload IPC, `desktop/installer`, `desktop/scripts`, `desktop/tests`).
+- Git history — last C# version at `6b5b325`; removal at `5c79973`.

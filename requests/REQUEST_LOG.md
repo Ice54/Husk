@@ -101,17 +101,17 @@ How it is used:
 - Date: 2026-12-13
 - Area: both (React renderer in `desktop/src/`, Node/Electron services in `desktop/electron/`)
 - Request (Ice's words): "ok so ill tell open code this after the limit resets in the meanwhile complete the react and nodejs transfer"
-- Status: In progress
-- Result / files changed: see W-006 (full legacy Library, Clips page, scanning/art, multi-kind backup) and W-007 (restore for games, emulators, ROMs and clips) in `WORK_LOG.md`
-- Follow-ups: Ice will give OpenCode the coordination prompt after its usage limit resets
+- Status: Done
+- Result / files changed: see W-006 (full legacy Library, Clips page, scanning/art, multi-kind backup), W-007 (restore for games, emulators, ROMs and clips) and W-009 (clip playback, multi-track audio, per-track volume controls) in `WORK_LOG.md`
+- Follow-ups: completed; subsequent slices tracked under R-011
 
 ### R-011 — See what changed, finish what is left of the React/Node port, leave OpenCode a note
 - Date: 2026-12-13
 - Area: both (`desktop/`)
 - Request (Ice's words): "see what changed and finsih what is left and before ur token run out leave a note for open code so it knows wtf happened"
-- Status: In progress
-- Result / files changed: see W-008 in `WORK_LOG.md` (it is also the handoff note for OpenCode)
-- Follow-ups: OpenCode continues from W-008's "Still to do" list
+- Status: Done
+- Result / files changed: see W-008 (handoff note) and W-010 (OpenCode completion pass: pause/resume/cancel, activity log, settings, clip delete, watchers) in `WORK_LOG.md`
+- Follow-ups: remaining real-hardware validation tracked under R-012/W-011 and the roadmap in `HISTORY.md`
 
 ### R-012 — Make the desktop build the real build, then delete the C# app
 - Date: 2026-12-14
@@ -120,3 +120,11 @@ How it is used:
 - Status: Done
 - Plan agreed with Ice: add a Windows installer for the Electron build, switch CI/release to it, add "Restart as administrator", update stale docs, run a real large-ROM backup+restore, then remove `backend/`, `frontend/`, `build.bat` and `installer/` in one commit (old app stays in git history).
 - Result: see W-011 in `WORK_LOG.md` (installer at `desktop/release/Husk-Setup.exe`, admin relaunch IPC, real large-ROM restore, legacy C# app removed).
+
+### R-013 — Write a complete history/timeline of the project
+- Date: 2026-12-15
+- Area: docs
+- Request (Ice's words): "ok so can you like write all the logs that what has changed what was needed and everything else in like a complete history / timeline"
+- Status: Done
+- Result / files changed: added `HISTORY.md` (narrative timeline from GameVault through the C# app, desktop port, installer/CI, and C# removal; architecture decisions; request/work-log index; verification ledger; known gaps/roadmap). Linked it from `README.md`; added a `CHANGELOG.md` entry. See W-012 in `WORK_LOG.md`.
+- Follow-ups: keep `HISTORY.md` updated when milestones, verification results, or decisions change.
