@@ -1,12 +1,6 @@
 # Build output
 *.exe
 *.pdb
-dist/
-bin/
-obj/
-
-# Downloaded by build.bat
-/lib/
 
 # Next.js / Electron migration target
 **/node_modules/

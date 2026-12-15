@@ -12,7 +12,8 @@
     "start": "electron .",
     "typecheck": "tsc --noEmit",
     "test": "node --test",
-    "dist:portable": "npm run build && node scripts/package-win.cjs"
+    "dist:portable": "npm run build && node scripts/package-win.cjs",
+    "dist:installer": "node scripts/dist-installer.cjs"
   },
   "dependencies": {
     "next": "^16.5.1",

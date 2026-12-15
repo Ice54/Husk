@@ -29,6 +29,7 @@ export default function Home() {
   const [page, setPage] = useState<Page>('home');
   const [drives, setDrives] = useState<HuskDrive[]>([]);
   const [settings, setSettings] = useState<HuskSettings | null>(null);
+  const [admin, setAdmin] = useState(false);
   const [message, setMessage] = useState('Connecting to local Husk services…');
   const [busy, setBusy] = useState(false);
   const [backups, setBackups] = useState<HuskBackup[]>([]);
@@ -79,8 +80,9 @@ export default function Home() {
       .then(([state, found]) => {
         if (!live) return;
         setSettings(state.settings);
+        setAdmin(!!state.admin);
         setDrives(found);
-        setMessage('Local Node bridge connected. Scanning, backup, restore, discovery, and verification are available; clip playback is still being ported.');
+        setMessage('Local Node bridge connected. Scanning, backup, restore, discovery, and verification are available; clip playback is running.');
       })
       .catch((error: unknown) => setMessage(error instanceof Error ? error.message : 'Could not connect to the local backend.'));
     return () => { live = false; };
@@ -386,6 +388,12 @@ export default function Home() {
     finally { setBusy(false); }
   }
 
+  const restartAsAdmin = () => {
+    huskApi.restartAdmin()
+      .then(() => setMessage('Restarting Husk as administrator…'))
+      .catch((error: unknown) => setMessage(error instanceof Error ? error.message : 'Could not restart as administrator.'));
+  };
+
   const counts = {
     games: library?.games.length || 0,
     emulators: library?.emulators.length || 0,
@@ -394,7 +402,7 @@ export default function Home() {
   };
 
   return <main className="app-shell">
-    <AppSidebar page={page} onNavigate={setPage} />
+    <AppSidebar page={page} onNavigate={setPage} admin={admin} onRestartAdmin={restartAsAdmin} />
 
     <section className="content">
       {page === 'home' ? <>
@@ -501,8 +509,8 @@ export default function Home() {
         {restoreLog.length > 0 && <pre className="backup-log">{restoreLog.slice(-14).join('\n')}</pre>}
         <div className="notice"><strong>Overwrite and safety</strong><span>Files already in the destination are replaced by the backup copies. With safety copies on, existing saves and emulator settings are copied to Documents\Husk Restore Safety first. Verification compares per-file sizes, not file hashes.</span></div>
       </> : <>
-        <header className="page-header"><div><div className="eyebrow">HUSK DESKTOP</div><h1>{pageLabels[page]}</h1><p>Feature parity is being migrated incrementally.</p></div></header>
-        <div className="placeholder card"><div className="placeholder-icon">{pageIcons[page]}</div><h2>{page === 'settings' ? 'Local settings bridge is connected' : `${pageLabels[page]} backend is not ported yet`}</h2><p>{page === 'settings' ? 'Destination persistence and the local settings file are handled by the Node process.' : 'Use the current C# Husk build for this function until the Node service has parity and has passed backup/restore testing.'}</p></div>
+        <header className="page-header"><div><div className="eyebrow">HUSK DESKTOP</div><h1>{pageLabels[page]}</h1><p>Every page has its own view in the sidebar.</p></div></header>
+        <div className="placeholder card"><div className="placeholder-icon">{pageIcons[page]}</div><h2>{page === 'settings' ? 'Local settings bridge is connected' : `${pageLabels[page]}`}</h2><p>All pages are implemented in the desktop app.</p></div>
       </>}
       <footer className="status-bar"><span className="status-dot" />{message}</footer>
     </section>

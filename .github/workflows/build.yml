@@ -7,30 +7,6 @@ on:
   workflow_dispatch:
 
 jobs:
-  legacy-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Compile C# fallback
-        shell: cmd
-        run: build.bat
-      - name: Install Inno Setup
-        shell: pwsh
-        run: choco install innosetup -y --no-progress
-      - name: Build C# installer
-        shell: cmd
-        run: installer\build-installer.bat
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Husk-Setup
-          path: dist/Husk-Setup.exe
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Husk-portable
-          path: |
-            dist/
-            !dist/Husk-Setup.exe
-
   next-desktop:
     runs-on: windows-latest
     defaults:
@@ -51,7 +27,20 @@ jobs:
         run: npm run typecheck
       - name: Build static Next.js app
         run: npm run build
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
       - name: Package portable Electron app
         run: npm run dist:portable
+      - name: Build Windows installer
+        run: npm run dist:installer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Husk-Setup
+          path: desktop/release/Husk-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Husk-portable
+          path: desktop/release/portable/
       - name: Audit production dependencies
         run: npm audit --omit=dev

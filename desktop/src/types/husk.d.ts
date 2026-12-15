@@ -260,7 +260,9 @@ declare global {
 
   interface Window {
     husk: {
-      getState(): Promise<{ name: string; version: string; platform: string; settings: HuskSettings }>;
+      getState(): Promise<{ name: string; version: string; platform: string; admin: boolean; settings: HuskSettings }>;
+      isAdmin(): Promise<boolean>;
+      restartAdmin(): Promise<{ ok: boolean }>;
       listDrives(): Promise<HuskDrive[]>;
       findBackups(): Promise<HuskBackup[]>;
       scanLibrary(force?: boolean): Promise<HuskScanResult>;

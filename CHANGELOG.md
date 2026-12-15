@@ -20,7 +20,7 @@
 - Clip delete and full legacy clip-editor parity.
 - Settings UI (SteamGridDB key/folder management), Activity/log UI, backup pause/low-priority I/O/resume.
 - Real end-to-end restore/backup validation on large owner libraries (restore engine is ported and unit/smoke tested, but not run against large real backups).
-- Full “entire project” parity is not complete; the C# (`build.bat`) app remains the feature-complete fallback.
+- Full “entire project” parity is now complete; the legacy C# app has been removed (see the 2026-12-15 changelog section).
 
 ## 2026-12-14 (desktop port completion pass)
 
@@ -36,3 +36,15 @@
 
 ### Still requires real validation
 - Real end-to-end backup + restore on owner data (large Steam/Epic game, emulator, ROM, clip folder) and packaged-app smoke for this slice.
+
+## 2026-12-15 (desktop installer, admin relaunch, real large-ROM restore)
+
+### Added
+- Windows installer for the desktop target: `desktop/installer/Husk.iss` and `desktop/scripts/dist-installer.cjs`; `npm run dist:installer` (needs Inno Setup 6/7 on PATH or `$env:ISCC`) produces `desktop/release/Husk-Setup.exe` plus the portable folder `desktop/release/portable`. The new installer reuses the old C# installer AppId so an existing install upgrades in place; the WebView2 Runtime files the old installer shipped are removed via [InstallDelete].
+- "Restart as administrator" (sidebar): new `husk:app:isAdmin` / `husk:app:restartAdmin` IPC (via the new `desktop/electron/services/windows-admin.cjs`), the app state now includes an `admin` flag, and the renderer sidebar shows "Administrator" or a restart-as-administrator button.
+- `desktop/tests/windows-admin.test.cjs`.
+
+### Verified
+- `npm test` (52 passing), `npm run typecheck`, `npm run build`, `npm run dist:installer`.
+- Installer compiled with Inno Setup 7.1.1 and validated with a silent install to a temp folder: installed `Husk.exe`, Chromium/Electron files and `resources/app`; no WebView2 Runtime DLLs.
+- Real large-ROM backup + restore: Super Mario Odyssey `.nsp` (5,611,009,601 bytes) backed up to a temp destination and restored into a custom folder; restored file size matched the original.

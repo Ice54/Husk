@@ -1,5 +1,7 @@
 export const huskApi = {
   getState: () => window.husk.getState(),
+  isAdmin: () => window.husk.isAdmin(),
+  restartAdmin: () => window.husk.restartAdmin(),
   listDrives: () => window.husk.listDrives(),
   findBackups: () => window.husk.findBackups(),
   scanLibrary: (force?: boolean) => window.husk.scanLibrary(force),

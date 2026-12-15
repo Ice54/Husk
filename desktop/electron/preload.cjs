@@ -2,6 +2,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('husk', Object.freeze({
   getState: () => ipcRenderer.invoke('husk:app:state'),
+  isAdmin: () => ipcRenderer.invoke('husk:app:isAdmin'),
+  restartAdmin: () => ipcRenderer.invoke('husk:app:restartAdmin'),
   listDrives: () => ipcRenderer.invoke('husk:drives:list'),
   findBackups: () => ipcRenderer.invoke('husk:backups:find'),
   scanLibrary: (force) => ipcRenderer.invoke('husk:library:scan', { force: !!force }),

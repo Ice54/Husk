@@ -112,3 +112,11 @@ How it is used:
 - Status: In progress
 - Result / files changed: see W-008 in `WORK_LOG.md` (it is also the handoff note for OpenCode)
 - Follow-ups: OpenCode continues from W-008's "Still to do" list
+
+### R-012 — Make the desktop build the real build, then delete the C# app
+- Date: 2026-12-14
+- Area: both (`desktop/`, CI, installer, docs)
+- Request (Ice's words): "is it ported like can we delte the c++ build or whatever it was" then "do what you just planned"
+- Status: Done
+- Plan agreed with Ice: add a Windows installer for the Electron build, switch CI/release to it, add "Restart as administrator", update stale docs, run a real large-ROM backup+restore, then remove `backend/`, `frontend/`, `build.bat` and `installer/` in one commit (old app stays in git history).
+- Result: see W-011 in `WORK_LOG.md` (installer at `desktop/release/Husk-Setup.exe`, admin relaunch IPC, real large-ROM restore, legacy C# app removed).

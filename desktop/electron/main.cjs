@@ -18,6 +18,8 @@ const { createMediaHandler, createMediaAllowlist, mediaUrl } = require('./servic
 const { findFfmpeg, prepareAudioMix, prepareAudioTracks, downloadFfmpeg, exportTrim, saveFrame } = require('./services/ffmpeg.cjs');
 const { createJobControl } = require('./services/job-control.cjs');
 const { createAppLog } = require('./services/app-log.cjs');
+const { isElevated, restartCommand } = require('./services/windows-admin.cjs');
+const { spawn } = require('node:child_process');
 
 app.setName('Husk');
 app.setAppUserModelId('app.husk.desktop');
@@ -251,7 +253,27 @@ function registerIpc() {
   ipcMain.handle('husk:app:state', async (event) => {
     assertMainWindow(event);
     const saved = await settings.load();
-    return { name: app.getName(), version: app.getVersion(), platform: process.platform, settings: saved };
+    return { name: app.getName(), version: app.getVersion(), platform: process.platform, admin: await isElevated(), settings: saved };
+  });
+
+  ipcMain.handle('husk:app:isAdmin', async (event) => {
+    assertMainWindow(event);
+    return isElevated();
+  });
+
+  ipcMain.handle('husk:app:restartAdmin', async (event) => {
+    assertMainWindow(event);
+    const exe = app.isPackaged ? app.getPath('exe') : process.execPath;
+    const args = app.isPackaged ? [] : [app.getAppPath()];
+    const command = restartCommand(exe, args);
+    await new Promise((resolve, reject) => {
+      const child = spawn(command.file, command.args, { detached: true, stdio: 'ignore', windowsHide: true });
+      child.once('error', reject);
+      child.once('spawn', () => { child.unref(); resolve(); });
+    });
+    appLog.add('Restarting Husk as administrator.');
+    setTimeout(() => app.quit(), 500);
+    return { ok: true };
   });
 
   ipcMain.handle('husk:drives:list', async (event) => {
