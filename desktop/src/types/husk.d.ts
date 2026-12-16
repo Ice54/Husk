@@ -11,11 +11,27 @@ declare global {
     free: number;
   }
 
+  interface HuskBackupVersion {
+    id: string;
+    directory: string;
+    date: string;
+    backupDate: string;
+    size: number;
+    complete: boolean;
+    pinned: boolean;
+    latest: boolean;
+    legacy: boolean;
+    kind: string;
+    name: string;
+    provider: string;
+  }
+
   interface HuskBackup {
     id: string;
     directory: string;
     name: string;
     kind: string;
+    kindKey?: string;
     provider: string;
     date: string;
     size: number;
@@ -23,6 +39,9 @@ declare global {
     integrity: boolean;
     contents: string;
     folderCount: number;
+    pinned?: boolean;
+    versionCount?: number;
+    versions?: HuskBackupVersion[];
   }
 
   interface HuskVerifyResult {
@@ -34,6 +53,10 @@ declare global {
     mismatched?: number;
     unsafe?: number;
     bytes?: number;
+    deep?: boolean;
+    hashed?: number;
+    hashAvailable?: number;
+    hashMismatched?: number;
     issues?: string[];
     summary: string;
   }
@@ -58,6 +81,12 @@ declare global {
 
   interface HuskBackupDetail {
     directory: string;
+    itemRoot?: string;
+    versionId?: string;
+    versionDate?: string;
+    archivedAt?: string;
+    pinned?: boolean;
+    latest?: boolean;
     name: string;
     kind: string;
     kindName: string;
@@ -76,13 +105,119 @@ declare global {
     files: HuskBackupFileDetail[];
   }
 
+  interface HuskRestoreSelection {
+    root: string;
+    version: string;
+    components?: string[] | null;
+    versionOverrides?: Record<string, string>;
+    includePrimary?: boolean;
+    includeData?: boolean;
+    customDir?: string;
+  }
+
   interface HuskRestoreRequest {
-    directories: string[];
+    directories?: string[];
+    selections?: HuskRestoreSelection[];
     custom: boolean;
     customDir?: string;
     includePrimary: boolean;
     includeData: boolean;
     safety: boolean;
+    conflictMode?: 'merge' | 'replace';
+    clipCustom?: boolean;
+    deleteAfterRestore?: boolean;
+  }
+
+  interface HuskRestorePlanTarget {
+    target: string;
+    targetKind: string;
+    sourceRelative: string;
+    sourceDirectory: string;
+    sourceVersionId: string;
+    sourceVersionDate: string;
+    bytes: number;
+    exists: boolean;
+    overwrite: boolean;
+    safety: boolean;
+    blocked: boolean;
+    blockedReason: string;
+    meta?: Record<string, unknown>;
+  }
+
+  interface HuskRestorePlanComponent {
+    id: string;
+    label: string;
+    category: 'primary' | 'data' | string;
+    sourceVersionId: string;
+    sourceVersionDate: string;
+    sourceVersionDirectory: string;
+    targetKind: string;
+    targets: HuskRestorePlanTarget[];
+    bytes: number;
+    exists: boolean;
+    overwrite: boolean;
+    safety: boolean;
+    blocked: boolean;
+    blockedReason: string;
+  }
+
+  interface HuskRestorePlanItem {
+    root: string;
+    directory: string;
+    name: string;
+    kind: string;
+    kindName: string;
+    provider: string;
+    primaryVersion: {
+      id: string;
+      directory: string;
+      date: string;
+      latest: boolean;
+      pinned: boolean;
+    };
+    versions: HuskBackupVersion[];
+    components: HuskRestorePlanComponent[];
+  }
+
+  interface HuskRestorePlan {
+    ok: boolean;
+    safetyRoot: string;
+    items: HuskRestorePlanItem[];
+    totals: {
+      items: number;
+      components: number;
+      bytes: number;
+      conflicts: number;
+      blocked: number;
+      safetyCopies: number;
+    };
+    warnings: string[];
+    options: Record<string, unknown>;
+  }
+
+  interface HuskRestoreComponentResult {
+    id: string;
+    label: string;
+    category: string;
+    sourceVersionDirectory: string;
+    sourceVersionId: string;
+    sourceVersionDate: string;
+    targets: string[];
+    safetyPaths: string[];
+    ok: boolean;
+    bytes: number;
+    files: number;
+    error: string;
+  }
+
+  interface HuskRestoreItemResult {
+    name: string;
+    root: string;
+    kind: string;
+    kindName: string;
+    ok: boolean;
+    cancelled?: boolean;
+    components: HuskRestoreComponentResult[];
   }
 
   interface HuskRestoreResult {
@@ -93,6 +228,34 @@ declare global {
     restoredBytes: number;
     restoredFiles: number;
     safetyRoot: string;
+    items?: HuskRestoreItemResult[];
+    deletedVersions?: Array<{ item: string; directory: string; versionId: string }>;
+    cleanupProblems?: string[];
+    totals?: {
+      items: number;
+      components: number;
+      restoredComponents: number;
+      failedComponents: number;
+    };
+  }
+
+  interface HuskRetention {
+    mode: 'count' | 'all';
+    keep: number;
+  }
+
+  interface HuskErrorReport {
+    report: string;
+    title: string;
+    githubUrl: string;
+    includeLogs: boolean;
+  }
+
+  interface HuskSavedErrorReport {
+    ok: boolean;
+    path: string;
+    directory: string;
+    report: string;
   }
 
   interface HuskGameSave {
@@ -210,9 +373,10 @@ declare global {
     includeGame: boolean;
     includeSaves: boolean;
     selectedSaves?: string[];
+    deepVerify?: boolean;
   }
 
-  type HuskPage = 'home' | 'library' | 'clips' | 'backup' | 'restore' | 'activity' | 'settings';
+  type HuskPage = 'home' | 'library' | 'backups' | 'activity' | 'settings';
 
   interface HuskPreferences {
     theme: 'dark';
@@ -220,6 +384,7 @@ declare global {
     lastPage: HuskPage;
     backupIncludeGame: boolean;
     backupIncludeSaves: boolean;
+    backupDeepVerify?: boolean;
     restoreSafety: boolean;
     confirmRestore: boolean;
     autoCheckUpdates: boolean;
@@ -307,6 +472,7 @@ declare global {
     };
     preferences: HuskPreferences;
     schedule: HuskSchedule;
+    retention: HuskRetention;
   }
 
   interface HuskClipAudioTrack {
@@ -349,6 +515,9 @@ declare global {
       restartAdmin(): Promise<{ ok: boolean; error: string }>;
       listDrives(): Promise<HuskDrive[]>;
       findBackups(): Promise<HuskBackup[]>;
+      listBackupVersions(itemRoot: string): Promise<HuskBackupVersion[]>;
+      setBackupVersionPin(payload: { directory: string; pinned: boolean }): Promise<{ directory: string; pinned: boolean; versionId: string }>;
+      deleteBackupVersion(payload: { itemRoot: string; versionDirectory: string }): Promise<{ ok: boolean }>;
       scanLibrary(force?: boolean): Promise<HuskScanResult>;
       getArt(request: HuskArtRequest): Promise<string | null>;
       getClipFiles(folder: string): Promise<HuskClipFile[]>;
@@ -363,8 +532,9 @@ declare global {
       startBackup(payload: HuskBackupRequest): Promise<HuskBackupResult>;
       cancelBackup(): Promise<boolean>;
       pauseBackup(value: boolean): Promise<boolean>;
-      verifyBackup(directory: string): Promise<HuskVerifyResult>;
+      verifyBackup(directory: string, options?: { deep?: boolean }): Promise<HuskVerifyResult>;
       getBackupDetail(directory: string): Promise<HuskBackupDetail>;
+      planRestore(payload: HuskRestoreRequest): Promise<HuskRestorePlan>;
       startRestore(payload: HuskRestoreRequest): Promise<HuskRestoreResult>;
       cancelRestore(): Promise<boolean>;
       pauseRestore(value: boolean): Promise<boolean>;
@@ -387,6 +557,10 @@ declare global {
       markAllNotificationsRead(): Promise<HuskNotification[]>;
       clearNotifications(): Promise<HuskNotification[]>;
       updatePreferences(patch: Partial<HuskPreferences>): Promise<HuskSettings>;
+      updateRetention(patch: Partial<HuskRetention>): Promise<HuskSettings>;
+      previewErrorReport(payload?: { includeLogs?: boolean }): Promise<HuskErrorReport>;
+      saveErrorReport(payload?: { includeLogs?: boolean }): Promise<HuskSavedErrorReport>;
+      openErrorReportIssue(payload: { title: string; body: string }): Promise<boolean>;
       getScheduleInfo(): Promise<HuskScheduleInfo>;
       saveSchedule(schedule: Partial<HuskSchedule>): Promise<{ schedule: HuskSchedule; state: HuskScheduleState; task: { ok: boolean; error: string } }>;
       runScheduledBackupsNow(): Promise<HuskScheduleRunResult>;

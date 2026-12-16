@@ -16,11 +16,13 @@ This is the long-form record of how Husk got from a small C# WinForms app called
 | Backend | Local Node services in `desktop/electron/services/`, exposed over typed `window.husk` preload IPC |
 | Renderer boundary | No Node/Electron imports; context isolation on, `nodeIntegration` off, `sandbox` on |
 | Data scope | PC games and saves, emulators, ROMs, and clips (scanners, art, backup, restore, verify) |
-| Backup format | Legacy `Husk\PC Games|Emulators|ROMs|Clips` layout, `manifest.json`, `_about.txt`, `_integrity.jsonl.gz` |
+| Backup format | Legacy `Husk\PC Games|Emulators|ROMs|Clips` layout, `manifest.json`, `_about.txt`, `_integrity.jsonl.gz`; newest version at item root, older versions under `.husk-history\<versionId>`, staging under `.husk-work\<versionId>` |
+| Retention | Default latest 3 versions per item; user-configurable 1–100, latest-only, or keep-all; pinned versions protected; pruning only after successful backup |
+| Restore | Staged workflow with presets, per-component selection, per-component version overrides, dry-run plan preview, merge/replace conflicts, safety copies incl. clips, opt-in delete-after-restore, structured results |
 | Legacy compatibility | Reads legacy `GameVault` backup folders/manifests and `%AppData%\GameVault` settings; manifests with UTF-8 BOM tolerated |
 | Packaging | `npm run dist:portable` and `npm run dist:installer` → `desktop/release/Husk-Setup.exe` + `desktop/release/portable` |
 | CI/release | `.github/workflows/build.yml` and `release.yml` build/test/package only the desktop target; `v*` tags publish installer + portable zip |
-| Tests | `npm test` — 52 passing, plus `npm run typecheck` and `npm run build` |
+| Tests | `npm test` — 85 passing, plus `npm run typecheck` and `npm run build` |
 | Local data | Caches/logs in `%AppData%\Husk`; no telemetry; network only for optional cover art and consent-based FFmpeg download |
 
 ---
@@ -156,6 +158,10 @@ Owner request **R-012**: "is it ported like can we delte the c++ build or whatev
 
 - **R-014 / W-013:** fixed the reported desktop UX problems and added the requested features: `dist:installer` now builds a fresh Next.js export before packaging; real Activity and Settings views are wired in (removing stale C# migration copy, the “Desktop app” pill, the bottom “Local Node bridge connected…” status bar, the default File/Edit/View/Window menu, and the sidebar Administrator footer); frameless style-B window with integrated top-right minimize/maximize/close controls and draggable top edge; in-app notification center with toasts for backup/restore outcomes, new library items, admin-needed permission errors, updates, and scheduled runs; restart-as-administrator now waits for UAC/PowerShell and keeps Husk open on cancel/failure; Settings tabs for Preferences (Dark theme box, startup page, backup/restore defaults, confirmations, auto update check), Backup schedule (daily/weekly/biweekly/monthly/custom, per-type and per-item overrides, fresh latest copy per item, optional run-when-closed Windows Task Scheduler task), Library & art, System (FFmpeg, update check, admin explanation/restart, data & log folder), and in-app About. Also added `desktop/API.md` contract docs and boundary/contract tests so the frontend can be replaced independently of the backend.
 
+### 8. UI/UX overhaul, versioned history/retention, version-aware restore, error reports (2026-12-15)
+
+- **R-015 / W-014:** applied usability/UX principles across the app and added the requested backup-history and error-reporting features. UI now has 5 destinations (Home, Library with Games/Emulators/ROMs/Clips tabs, Backups with Back up/Restore tabs, Activity, Settings), a semantic token stylesheet for swappable themes (provisional refined dark palette, native Segoe UI Variable/Segoe UI), SVG icons, accessible dialogs (focus trap/Escape), responsive breakpoints, reduced-motion support, auto-dismissing transient status messages that clear on navigation, durable events in notifications/Activity, and an active backup/restore job indicator in the sidebar. Backup history: each successful backup stages in `.husk-work\<versionId>`, promotes the new copy to the legacy-compatible item root, archives the previous latest under `.husk-history\<versionId>`, then applies retention only on success. Default retention is latest 3; Settings → Versions & retention lets the user keep any count 1–100, latest-only, or keep all; versions can be pinned or deleted individually; the current version, pinned versions, and the last remaining version are never pruned. Optional deep SHA-256 verification records per-file hashes with legacy fallback. Restore is a staged workspace: backup/component/version selection, presets (Full, Saves & settings, Game files/primary, Custom), version timeline per item, per-component version overrides, original/custom targets, merge/replace conflict mode, safety copies (including clips), opt-in delete-after-restore (pinned versions skipped), dry-run plan preview with targets/conflicts/safety/blocked reasons, progress, and structured per-item/component results with retry. Restoring never deletes backup versions unless explicitly opted in. Error reports are built locally and sanitized (paths, usernames, secret-like values redacted), previewed in a dialog, and can be copied, saved under `%AppData%\Husk\reports\`, or used to open a prefilled GitHub issue at `Ice54/Husk`; nothing is uploaded automatically. New tests cover retention/pruning/pinning, restore planning/overrides/safety/cleanup, and error-report sanitization; `desktop/API.md` was updated for the new IPC.
+
 ---
 
 ## Architecture and design decisions (why things are the way they are)
@@ -178,6 +184,12 @@ Owner request **R-012**: "is it ported like can we delte the c++ build or whatev
    The new Inno Setup installer reuses the old AppId so existing Husk/GameVault-era installs upgrade over the old directory and remove obsolete WebView2 files. Privileges require lowest by default, with an override dialog.
 9. **Same build in CI and local.**
    `npm test`, `npm run typecheck`, `npm run build`, `npm run dist:portable`, and `npm run dist:installer` are the whole pipeline; CI runs them on `windows-latest` and releases on `v*` tags.
+10. **History is additive and legacy-readable.**
+    The newest version of each item stays at the legacy item root so older Husk/GameVault readers and Explorer browsing still work. Older versions live in `.husk-history\<versionId>` beside the item; failed or cancelled writes stage in `.husk-work\<versionId>` and never replace the current copy. Pruning only runs after a successful backup and never deletes the latest version, pinned versions, or the last remaining version.
+11. **Restore is planned and explicit.**
+    Restore never runs blind: `planRestore` builds a dry-run plan (targets, conflicts, safety copies, blocked reasons) that the UI shows before execution. Restoring does not delete backup versions unless the user explicitly enables delete-after-restore, and cleanup skips pinned versions and failed components.
+12. **Error reports are local and opt-in.**
+    No telemetry or automatic upload. The report dialog shows a sanitized preview; the user copies it, saves it locally, or opens a prefilled GitHub issue in the browser and submits it themselves.
 
 ---
 
@@ -199,6 +211,7 @@ Owner request **R-012**: "is it ported like can we delte the c++ build or whatev
 | R-012 | Make desktop the real build and delete the C# app | Done | W-011 |
 | R-013 | Write complete history/timeline of the project | Done | W-012 |
 | R-014 | Fix desktop UX problems; add schedule, notifications, preferences, updates, custom chrome, frontend/backend separation | Done | W-013 |
+| R-015 | UI/UX overhaul, backup versions/retention (user-configurable >3), version-aware restore, error reports, transient status cleanup | Done | W-014 |
 
 Notes on older entries:
 - W-004 in `WORK_LOG.md` was written by Claude observing an earlier unlogged slice; later entries (W-006+) cover the same files from the OpenCode side.
@@ -211,7 +224,7 @@ Notes on older entries:
 
 ### Verified (in this repo, as recorded)
 
-- **`npm test`:** 72 tests passing after R-014, covering settings migration, drives, backup discovery/verification, scanners (games/emulators/ROMs/clips), art cache keys, backup writing, restore for all four kinds, Steam/Epic restore details, scan cache, job control, media protocol, FFmpeg helpers, Windows admin relaunch/cancel/failure behavior, backup scheduler due calculations/overrides/persistence/Task Scheduler args, notification persistence, update version comparison/lookup, and frontend/backend boundary + IPC contract checks — all using disposable temp folders.
+- **`npm test`:** 85 tests passing after R-015, covering settings migration, drives, backup discovery/verification, scanners (games/emulators/ROMs/clips), art cache keys, backup writing, restore for all four kinds, Steam/Epic restore details, backup version retention/pruning/pinning/keep-all/latest-only, restore planning/component selections/version overrides/conflicts/safety/cleanup, error-report sanitization/redaction/save/GitHub URL, scan cache, job control, media protocol, FFmpeg helpers, Windows admin relaunch/cancel/failure behavior, backup scheduler due calculations/overrides/persistence/Task Scheduler args, notification persistence, update version comparison/lookup, and frontend/backend boundary + IPC contract checks - all using disposable temp folders.
 - **TypeScript/build:** `npm run typecheck` and `npm run build` pass.
 - **Packaging:** `npm run dist:portable` and `npm run dist:installer` pass; installer compiled with Inno Setup 7.1.1 and silently installed into a temp folder with expected files and no WebView2 DLLs.
 - **Packaged-app smoke tests (CDP):** Library rendering/groups/modal/selection, Clips page, Settings/Activity/Backup/Restore pages, and real clip playback with two audio tracks and per-track sliders; frame capture produced a PNG.
@@ -234,7 +247,7 @@ Notes on older entries:
 2. Consider code signing the installer and executable.
 3. Real large-game (13–99 GB) restore validation.
 4. Resume/partial-file behavior and low-priority I/O for backup/restore are still open; pause/resume/cancel checkpoints exist.
-5. Additional reliability work: scan cache invalidation review, migration tests, disposable end-to-end comparison against recorded legacy layouts, inventory metadata-walk timing on large/slow NAS backups, restore conflict preview, dated save versions/retention, real scheduled-task run verification on Windows.
+5. Additional reliability work: scan cache invalidation review, migration tests, disposable end-to-end comparison against recorded legacy layouts, inventory metadata-walk timing on large/slow NAS backups, real scheduled-task run verification on Windows, and a real-hardware retention run with many versions on a slow/NAS destination.
 6. Keep `README.md`, `CONTRIBUTING.md`, `CLAUDE.md`, `CHANGELOG.md`, and this history consistent with actual behavior.
 
 ---

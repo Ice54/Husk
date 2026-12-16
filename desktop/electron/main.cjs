@@ -1,6 +1,7 @@
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell, Menu } = require('electron');
 const { createSettingsStore } = require('./services/settings.cjs');
 const { listDrives } = require('./services/drives.cjs');
@@ -13,7 +14,9 @@ const { createArtStore, artDirectory } = require('./services/art.cjs');
 const { defaultPaths } = require('./services/paths.cjs');
 const { createScanCache } = require('./services/scan-cache.cjs');
 const { backupGames } = require('./services/backup.cjs');
-const { readBackupDetail, restoreBackups } = require('./services/restore.cjs');
+const { readBackupDetail, restoreBackups, planRestore } = require('./services/restore.cjs');
+const { defaultRetention, sanitizeRetention, listItemVersions, setVersionPinned, deleteVersion, isHistoryVersion } = require('./services/retention.cjs');
+const { buildReport, githubIssueUrl, saveReport, sanitizeText } = require('./services/error-report.cjs');
 const { createMediaHandler, createMediaAllowlist, mediaUrl } = require('./services/media.cjs');
 const { findFfmpeg, prepareAudioMix, prepareAudioTracks, downloadFfmpeg, exportTrim, saveFrame } = require('./services/ffmpeg.cjs');
 const { createJobControl } = require('./services/job-control.cjs');
@@ -129,20 +132,29 @@ async function trackLibraryItems(result) {
   } catch { /* seen tracking must never break scanning */ }
 }
 
-const APP_PAGES = ['home', 'library', 'clips', 'backup', 'restore', 'activity', 'settings'];
+const APP_PAGES = ['home', 'library', 'backups', 'activity', 'settings'];
+const LEGACY_PAGE_MAP = { clips: 'library', backup: 'backups', restore: 'backups' };
+
+function normalizePage(value) {
+  if (APP_PAGES.includes(value)) return value;
+  if (LEGACY_PAGE_MAP[value]) return LEGACY_PAGE_MAP[value];
+  return '';
+}
 
 function sanitizePreferences(input, previous) {
   const prev = previous && typeof previous === 'object' ? previous : {};
   const source = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
   const bool = (key, fallback) => (typeof source[key] === 'boolean' ? source[key] : (typeof prev[key] === 'boolean' ? prev[key] : fallback));
+  const startup = source.startupPage === 'remember'
+    ? 'remember'
+    : (normalizePage(source.startupPage) || (prev.startupPage === 'remember' ? 'remember' : (normalizePage(prev.startupPage) || 'home')));
   return {
     theme: 'dark',
-    startupPage: APP_PAGES.includes(source.startupPage) || source.startupPage === 'remember'
-      ? source.startupPage
-      : (APP_PAGES.includes(prev.startupPage) || prev.startupPage === 'remember' ? prev.startupPage : 'home'),
-    lastPage: APP_PAGES.includes(source.lastPage) ? source.lastPage : (APP_PAGES.includes(prev.lastPage) ? prev.lastPage : 'home'),
+    startupPage: startup,
+    lastPage: normalizePage(source.lastPage) || normalizePage(prev.lastPage) || 'home',
     backupIncludeGame: bool('backupIncludeGame', true),
     backupIncludeSaves: bool('backupIncludeSaves', true),
+    backupDeepVerify: bool('backupDeepVerify', false),
     restoreSafety: bool('restoreSafety', true),
     confirmRestore: bool('confirmRestore', true),
     autoCheckUpdates: bool('autoCheckUpdates', true),
@@ -298,6 +310,8 @@ async function runScheduledBackups(trigger) {
         clips: due.clips,
         includeGame: saved.preferences ? saved.preferences.backupIncludeGame !== false : true,
         includeSaves: saved.preferences ? saved.preferences.backupIncludeSaves !== false : true,
+        retention: saved.retention || defaultRetention(),
+        deepVerify: saved.preferences ? saved.preferences.backupDeepVerify === true : false,
         isCancelled: job.isCancelled,
         checkpoint: job.checkpoint,
         onProgress: (progress) => { if (!headlessScheduled) sendEvent({ event: 'backup-progress', ...progress, paused: job.paused }); },
@@ -482,6 +496,62 @@ function validateClips(value) {
   });
 }
 
+function validateRestorePayload(input) {
+  const source = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  const custom = source.custom === true;
+  const customDir = text(source.customDir, 32760).trim();
+  if (custom && !customDir) throw new Error('Pick the folder to restore into, or choose "Put everything back where it was".');
+  if (custom && !path.isAbsolute(customDir)) throw new Error('The restore folder must be an absolute path.');
+  const includePrimary = source.includePrimary !== false;
+  const includeData = source.includeData !== false;
+  const hasSelections = Array.isArray(source.selections) && source.selections.length > 0;
+  if (!hasSelections && !includePrimary && !includeData) throw new Error('Choose game files, save data, or both.');
+  const rawSelections = Array.isArray(source.selections) ? source.selections.slice(0, 500) : [];
+  const selections = rawSelections.map((entry, index) => {
+    if (!entry || typeof entry !== 'object') throw new TypeError(`Invalid restore selection ${index + 1}`);
+    const root = text(entry.root || entry.directory, 32760).trim();
+    const version = text(entry.version || root, 32760).trim();
+    if (!root || !version) throw new TypeError(`Restore selection ${index + 1} has no backup folder`);
+    const components = Array.isArray(entry.components)
+      ? entry.components.filter((value) => typeof value === 'string' && value.length > 0 && value.length <= 300).slice(0, 500)
+      : null;
+    const versionOverrides = {};
+    if (entry.versionOverrides && typeof entry.versionOverrides === 'object' && !Array.isArray(entry.versionOverrides)) {
+      for (const [id, value] of Object.entries(entry.versionOverrides).slice(0, 200)) {
+        if (typeof id === 'string' && id && typeof value === 'string' && value.trim()) {
+          versionOverrides[text(id, 300)] = text(value.trim(), 32760);
+        }
+      }
+    }
+    const selectionCustom = text(entry.customDir, 32760).trim();
+    return {
+      root,
+      version,
+      components,
+      versionOverrides,
+      includePrimary: entry.includePrimary !== false,
+      includeData: entry.includeData !== false,
+      customDir: selectionCustom && path.isAbsolute(selectionCustom) ? selectionCustom : customDir,
+    };
+  });
+  const directories = Array.isArray(source.directories)
+    ? source.directories.map((item) => text(item, 32760).trim()).filter(Boolean).slice(0, 500)
+    : [];
+  if (selections.length === 0 && directories.length === 0) throw new Error('Select at least one backup to restore.');
+  return {
+    selections: selections.length ? selections : undefined,
+    directories: selections.length ? undefined : directories,
+    custom,
+    customDir,
+    includePrimary,
+    includeData,
+    safety: source.safety !== false,
+    conflictMode: source.conflictMode === 'replace' ? 'replace' : 'merge',
+    clipCustom: source.clipCustom === true,
+    deleteAfterRestore: source.deleteAfterRestore === true,
+  };
+}
+
 function validateArtRequest(value) {
   if (!value || typeof value !== 'object') return null;
   const type = text(value.type, 20);
@@ -522,6 +592,38 @@ async function migrateLegacyAppData() {
     try { await fs.access(to); continue; } catch { }
     try { await fs.rename(from, to); } catch { /* Leave conflicting/locked legacy data in place. */ }
   }
+}
+
+async function buildErrorReportPayload(payload) {
+  const input = payload && typeof payload === 'object' ? payload : {};
+  const saved = await settings.load();
+  const admin = await isElevated();
+  const ffmpeg = findFfmpeg({ appDir: path.dirname(app.getPath('exe')), appData: app.getPath('appData') });
+  const includeLogs = input.includeLogs !== false;
+  const title = 'Problem report from Husk';
+  const report = buildReport({
+    appName: app.getName(),
+    appVersion: app.getVersion(),
+    electronVersion: process.versions.electron,
+    platform: process.platform,
+    arch: process.arch,
+    release: os.release(),
+    packaged: app.isPackaged,
+    admin,
+    ffmpegFound: !!ffmpeg,
+    destinationSet: !!saved.destination,
+    schedule: saved.schedule,
+    retention: saved.retention,
+    taskOk: lastTaskResult.ok,
+    deepVerify: saved.preferences ? saved.preferences.backupDeepVerify === true : false,
+    logLines: appLog.tail(120),
+    includeLogs,
+    username: process.env.USERNAME,
+    profile: app.getPath('home'),
+    appData: app.getPath('appData'),
+    secrets: saved.gridKey ? [saved.gridKey] : [],
+  });
+  return { report, title, githubUrl: githubIssueUrl(report, title), includeLogs };
 }
 
 function registerIpc() {
@@ -605,6 +707,39 @@ function registerIpc() {
     return saved;
   });
 
+  ipcMain.handle('husk:settings:updateRetention', async (event, patch) => {
+    assertMainWindow(event);
+    const saved = await settings.load();
+    saved.retention = sanitizeRetention(patch, saved.retention);
+    await settings.save(saved);
+    logLine(saved.retention.mode === 'all'
+      ? 'Version retention set to keep all versions.'
+      : `Version retention set to keep the latest ${saved.retention.keep} version(s) per item.`);
+    return saved;
+  });
+
+  ipcMain.handle('husk:errorReport:preview', async (event, payload) => {
+    assertMainWindow(event);
+    return buildErrorReportPayload(payload);
+  });
+
+  ipcMain.handle('husk:errorReport:save', async (event, payload) => {
+    assertMainWindow(event);
+    const built = await buildErrorReportPayload(payload);
+    const saved = await saveReport(app.getPath('appData'), built.report);
+    logLine(`Saved problem report locally: ${saved.path}`);
+    return saved;
+  });
+
+  ipcMain.handle('husk:errorReport:openIssue', async (event, payload) => {
+    assertMainWindow(event);
+    const title = text(payload && payload.title, 140) || 'Problem report from Husk';
+    const body = sanitizeText(text(payload && payload.body, 7000));
+    const url = githubIssueUrl(body, title);
+    await shell.openExternal(url);
+    return true;
+  });
+
   ipcMain.handle('husk:schedule:get', async (event) => {
     assertMainWindow(event);
     const saved = await settings.load();
@@ -654,6 +789,33 @@ function registerIpc() {
   ipcMain.handle('husk:backups:find', async (event) => {
     assertMainWindow(event);
     return findBackups();
+  });
+
+  ipcMain.handle('husk:backups:versions', async (event, itemRoot) => {
+    assertMainWindow(event);
+    if (typeof itemRoot !== 'string' || !itemRoot.trim() || itemRoot.length > 32760) throw new TypeError('Invalid backup path');
+    return listItemVersions(path.resolve(itemRoot));
+  });
+
+  ipcMain.handle('husk:backups:pinVersion', async (event, payload) => {
+    assertMainWindow(event);
+    const directory = text(payload && payload.directory, 32760).trim();
+    if (!directory || !path.isAbsolute(directory)) throw new TypeError('Invalid backup version path');
+    const result = await setVersionPinned(directory, payload && payload.pinned === true);
+    logLine(`${result.pinned ? 'Pinned' : 'Unpinned'} backup version ${result.versionId}.`);
+    return result;
+  });
+
+  ipcMain.handle('husk:backups:deleteVersion', async (event, payload) => {
+    assertMainWindow(event);
+    if (backupJob || restoreJob) throw new Error('Wait for the current backup or restore to finish before removing old versions.');
+    const itemRoot = text(payload && payload.itemRoot, 32760).trim();
+    const versionDirectory = text(payload && payload.versionDirectory, 32760).trim();
+    if (!itemRoot || !versionDirectory || !path.isAbsolute(itemRoot) || !path.isAbsolute(versionDirectory)) throw new TypeError('Invalid backup version path');
+    if (!isHistoryVersion(itemRoot, versionDirectory)) throw new Error('Only older saved versions can be deleted. The current version is kept.');
+    await deleteVersion(itemRoot, versionDirectory);
+    logLine('Removed an older backup version.');
+    return { ok: true };
   });
 
   ipcMain.handle('husk:library:scan', async (event, options) => {
@@ -840,6 +1002,8 @@ function registerIpc() {
         includeGame: input.includeGame !== false,
         includeSaves: input.includeSaves !== false,
         selectedSaves: selectedSaves.size ? selectedSaves : null,
+        retention: saved.retention || defaultRetention(),
+        deepVerify: input.deepVerify === true || (input.deepVerify === undefined && saved.preferences?.backupDeepVerify === true),
         isCancelled: job.isCancelled,
         checkpoint: job.checkpoint,
         onProgress: (progress) => sendEvent({ event: 'backup-progress', ...progress, paused: job.paused }),
@@ -883,12 +1047,14 @@ function registerIpc() {
     return backupJob.paused;
   });
 
-  ipcMain.handle('husk:backups:verify', async (event, directory) => {
+  ipcMain.handle('husk:backups:verify', async (event, payload) => {
     assertMainWindow(event);
-    if (typeof directory !== 'string' || directory.length > 32760) throw new TypeError('Invalid backup path');
+    const directory = typeof payload === 'string' ? payload : text(payload && payload.directory, 32760);
+    const deep = typeof payload === 'object' && payload !== null && payload.deep === true;
+    if (!directory || directory.length > 32760) throw new TypeError('Invalid backup path');
     return verifyBackup(directory, (progress) => {
-      sendEvent({ event: 'verification-progress', directory, ...progress });
-    });
+      sendEvent({ event: 'verification-progress', directory, deep, ...progress });
+    }, { deep });
   });
 
   ipcMain.handle('husk:backups:detail', async (event, directory) => {
@@ -897,37 +1063,37 @@ function registerIpc() {
     return readBackupDetail(directory);
   });
 
+  ipcMain.handle('husk:restore:plan', async (event, payload) => {
+    assertMainWindow(event);
+    const validated = validateRestorePayload(payload);
+    const documents = app.getPath('documents');
+    const stamp = new Date().toLocaleString('sv-SE').replace(' ', '_').replace(/:/g, '');
+    const currentSteam = await findSteamRoot();
+    return planRestore({
+      ...validated,
+      safetyRoot: path.join(documents, 'Husk Restore Safety', stamp),
+      documents,
+      currentSteam: currentSteam || '',
+    });
+  });
+
   ipcMain.handle('husk:restore:start', async (event, payload) => {
     assertMainWindow(event);
     if (restoreJob) throw new Error('A restore is already running.');
     if (backupJob) throw new Error('Wait for the backup to finish first.');
-    const input = payload && typeof payload === 'object' ? payload : {};
-    const directories = Array.isArray(input.directories)
-      ? input.directories.slice(0, 500).map((item) => text(item, 32760).trim()).filter(Boolean)
-      : [];
-    if (directories.length === 0) throw new Error('Select at least one backup to restore.');
-    const custom = input.custom === true;
-    const customDir = text(input.customDir, 32760).trim();
-    if (custom && !customDir) throw new Error('Pick the folder to restore into, or choose "Put everything back where it was".');
-    const includePrimary = input.includePrimary !== false;
-    const includeData = input.includeData !== false;
-    if (!includePrimary && !includeData) throw new Error('Choose game files, save data, or both.');
+    const validated = validateRestorePayload(payload);
     const stamp = new Date().toLocaleString('sv-SE').replace(' ', '_').replace(/:/g, '');
     const documents = app.getPath('documents');
+    const itemCount = validated.selections ? validated.selections.length : validated.directories.length;
     const job = createJobControl();
     restoreJob = job;
-    logLine(`Restore started: ${directories.length} backup(s).`);
+    logLine(`Restore started: ${itemCount} backup(s).`);
     sendEvent({ event: 'job-state', job: 'restore', running: true, paused: false });
     let accessIssue = '';
     try {
       const currentSteam = await findSteamRoot();
       const result = await restoreBackups({
-        directories,
-        custom,
-        customDir,
-        includePrimary,
-        includeData,
-        safety: input.safety !== false,
+        ...validated,
         safetyRoot: path.join(documents, 'Husk Restore Safety', stamp),
         documents,
         currentSteam: currentSteam || '',

@@ -7,7 +7,7 @@ import { DetailsModal, type DetailRow } from '@/components/details-modal';
 import { clipArt } from '@/lib/library';
 import { huskApi } from '@/lib/husk-api';
 
-export function ClipsView({ clips, scanning, scanStage, formatBytes, selection, onToggle, onToggleMany, onRescan, onAddFolder, onOpenPath, onShowPath, onMessage }: {
+export function ClipsView({ clips, scanning, scanStage, formatBytes, selection, onToggle, onToggleMany, onRescan, onAddFolder, onOpenPath, onShowPath, onMessage, embedded = false }: {
   clips: HuskClipGroup[];
   scanning: boolean;
   scanStage: string;
@@ -20,6 +20,7 @@ export function ClipsView({ clips, scanning, scanStage, formatBytes, selection, 
   onOpenPath: (value: string) => void;
   onShowPath: (value: string) => void;
   onMessage: (message: string) => void;
+  embedded?: boolean;
 }) {
   const [query, setQuery] = useState('');
   const [modal, setModal] = useState<string | null>(null);
@@ -70,18 +71,21 @@ export function ClipsView({ clips, scanning, scanStage, formatBytes, selection, 
   })), [files, formatBytes]);
 
   return <>
-    <header className="page-header">
-      <div><div className="eyebrow">RECORDINGS &amp; SCREENSHOTS</div><h1>Clips</h1><p>NVIDIA ShadowPlay, Xbox Game Bar, and any folders you add. Tick a card to include it in a backup.</p></div>
-      <button className="button primary" onClick={onRescan} disabled={scanning}>Rescan</button>
-    </header>
-    {scanStage && <div className="progress-line">{scanStage}</div>}
+    {!embedded && <header className="page-header">
+      <div><div className="eyebrow">Recordings &amp; screenshots</div><h1>Clips</h1><p>NVIDIA ShadowPlay, Xbox Game Bar, and any folders you add. Tick a card to include it in a backup.</p></div>
+      <button type="button" className="button primary" onClick={onRescan} disabled={scanning}>{scanning ? 'Scanning…' : 'Rescan'}</button>
+    </header>}
+    {!embedded && scanStage && <div className="scan-line" role="status"><span className="spinner" aria-hidden="true" />{scanStage}</div>}
 
     <div className="lib-tools">
-      <label className="field"><span>⌕</span><input value={query} placeholder="Search" onChange={(event) => setQuery(event.target.value)} /></label>
-      <button className="button secondary" onClick={() => onToggleMany(entries.map((entry) => entry.key), true)} disabled={entries.length === 0}>Select all shown</button>
-      <button className="button secondary ghost" onClick={() => onToggleMany(entries.map((entry) => entry.key), false)} disabled={!entries.some((entry) => selection.has(entry.key))}>Clear</button>
+      <label className="field">
+        <svg className="field-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
+        <input value={query} aria-label="Search clips" placeholder="Search clips" onChange={(event) => setQuery(event.target.value)} />
+      </label>
+      <button type="button" className="button secondary" onClick={() => onToggleMany(entries.map((entry) => entry.key), true)} disabled={entries.length === 0}>Select all shown</button>
+      <button type="button" className="button secondary ghost" onClick={() => onToggleMany(entries.map((entry) => entry.key), false)} disabled={!entries.some((entry) => selection.has(entry.key))}>Clear</button>
       <div className="sp" />
-      <button className="button secondary" onClick={onAddFolder}>Add clip folder</button>
+      <button type="button" className="button secondary" onClick={onAddFolder}>Add clip folder</button>
     </div>
 
     <CoverGrid entries={entries} selected={selection} onToggle={onToggle} onToggleMany={onToggleMany} onOpen={setModal}

@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { defaultRetention, sanitizeRetention } = require('./retention.cjs');
 
 function defaultPreferences() {
   return {
@@ -8,6 +9,7 @@ function defaultPreferences() {
     lastPage: 'home',
     backupIncludeGame: true,
     backupIncludeSaves: true,
+    backupDeepVerify: false,
     restoreSafety: true,
     confirmRestore: true,
     autoCheckUpdates: true,
@@ -38,13 +40,25 @@ function emptySettings() {
     folders: { games: [], emulators: [], roms: [], clips: [] },
     preferences: defaultPreferences(),
     schedule: defaultSchedule(),
+    retention: defaultRetention(),
   };
+}
+
+const LEGACY_PAGES = { clips: 'library', backup: 'backups', restore: 'backups' };
+function normalizePage(value, fallback) {
+  const pages = ['home', 'library', 'backups', 'activity', 'settings'];
+  if (pages.includes(value)) return value;
+  if (LEGACY_PAGES[value]) return LEGACY_PAGES[value];
+  return fallback;
 }
 
 function normalizeSettings(parsed) {
   const defaults = emptySettings();
   const source = parsed && typeof parsed === 'object' ? parsed : {};
   const folders = source.folders && typeof source.folders === 'object' ? source.folders : {};
+  const sourcePrefs = source.preferences && typeof source.preferences === 'object' ? source.preferences : {};
+  const startupPage = sourcePrefs.startupPage === 'remember' ? 'remember' : normalizePage(sourcePrefs.startupPage, defaults.preferences.startupPage);
+  const lastPage = normalizePage(sourcePrefs.lastPage, defaults.preferences.lastPage);
   return {
     ...defaults,
     ...source,
@@ -56,7 +70,9 @@ function normalizeSettings(parsed) {
     },
     preferences: {
       ...defaults.preferences,
-      ...(source.preferences && typeof source.preferences === 'object' ? source.preferences : {}),
+      ...sourcePrefs,
+      startupPage,
+      lastPage,
     },
     schedule: {
       ...defaults.schedule,
@@ -69,6 +85,7 @@ function normalizeSettings(parsed) {
         ? source.schedule.overrides
         : {},
     },
+    retention: sanitizeRetention(source.retention, defaults.retention),
   };
 }
 
@@ -123,4 +140,4 @@ function createSettingsStore(userData, appData) {
   };
 }
 
-module.exports = { createSettingsStore, emptySettings, parseLegacy, normalizeSettings, defaultPreferences, defaultSchedule };
+module.exports = { createSettingsStore, emptySettings, parseLegacy, normalizeSettings, defaultPreferences, defaultSchedule, defaultRetention };

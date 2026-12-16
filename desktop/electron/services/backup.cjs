@@ -2,6 +2,15 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { buildIntegrityIndex } = require('./integrity.cjs');
 const { loadClipFiles } = require('./clips.cjs');
+const {
+  defaultRetention,
+  createVersionId,
+  waitForStagePath,
+  promoteStage,
+  discardStage,
+  pruneItemVersions,
+  readManifest: readVersionManifest,
+} = require('./retention.cjs');
 
 const emptyRoots = [
   'PC Games', 'Emulators', 'ROMs', 'Clips',
@@ -136,6 +145,49 @@ class CancelledError extends Error {
   }
 }
 
+async function withVersionedItem(itemRoot, options, context, writeContent) {
+  const root = path.resolve(itemRoot);
+  await fs.mkdir(root, { recursive: true });
+  const versionId = createVersionId();
+  const stage = await waitForStagePath(root, versionId);
+  let result;
+  try {
+    result = await writeContent(stage);
+  } catch (error) {
+    await discardStage(root, stage);
+    throw error;
+  }
+  if (!result || result.cancelled || context.isCancelled()) {
+    await discardStage(root, stage);
+    return { ...(result || {}), good: false, cancelled: true, root, versionId: '' };
+  }
+  const stagedManifest = await readVersionManifest(stage);
+  if (!stagedManifest) {
+    await discardStage(root, stage);
+    return { ...result, good: false, cancelled: false, root, versionId: '' };
+  }
+  const promoted = await promoteStage(root, stage, versionId);
+  const good = result.good !== false;
+  let pruned = { removed: [], errors: [] };
+  if (good) {
+    try {
+      pruned = await pruneItemVersions(root, options.retention || defaultRetention());
+    } catch (error) {
+      context.log(`  Could not apply retention: ${error.message}`);
+    }
+    if (pruned.removed.length) context.log(`  Removed older unpinned version(s): ${pruned.removed.join(', ')}`);
+    for (const failure of pruned.errors || []) context.log(`  Could not remove old version ${failure.id}: ${failure.error}`);
+  }
+  return {
+    ...result,
+    good,
+    cancelled: false,
+    root,
+    versionId: promoted.manifest.versionId,
+    pruned: pruned.removed || [],
+  };
+}
+
 async function readManifest(root) {
   try {
     let text = await fs.readFile(path.join(root, 'manifest.json'), 'utf8');
@@ -161,141 +213,150 @@ async function writeManifest(root, manifest, context) {
   manifest.integrityVersion = 1;
   manifest.integrityFile = '_integrity.jsonl.gz';
   context.setStatus(`Indexing files for verification: ${manifest.name || ''}`);
-  const index = await buildIntegrityIndex(root);
+  const deep = context.deepIntegrity === true;
+  const index = await buildIntegrityIndex(root, { deep });
   manifest.integrityFileCount = index.count;
   manifest.integrityBytes = index.bytes;
   manifest.integrityPartialFiles = index.partial;
   manifest.integrityComplete = index.written && index.complete;
+  if (deep) manifest.integrityDeep = true;
   await writeText(path.join(root, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   return manifest;
 }
 
-async function backupGame(vault, game, options, context) {
+async function resolveGameRoot(vault, game) {
   let root = path.join(vault, 'PC Games', safeName(game.provider), safeName(game.name));
   let manifest = await readManifest(root);
   if (game.id && manifest.id && String(manifest.id) !== String(game.id)) {
     root = `${root} (${safeName(game.id)})`;
-    manifest = await readManifest(root);
   }
-  await fs.mkdir(root, { recursive: true });
-  let good = true;
-  let cancelled = false;
-
-  if (options.includeGame) {
-    if (!(await directoryExists(game.installPath))) {
-      context.log(`Install folder missing: ${game.installPath}`);
-      good = false;
-    } else {
-      context.log(`  Copying game files (${game.size || 0} bytes)...`);
-      try {
-        await copyTree(game.installPath, path.join(root, 'game'), context);
-        manifest.hasGame = true;
-      } catch (error) {
-        if (error instanceof CancelledError) cancelled = true;
-        else context.log(`  ERROR: ${error.message}`);
-        good = false;
-      }
-    }
-    if (game.launcherFile && await fileExists(game.launcherFile)) {
-      const launcherDir = path.join(root, 'launcher');
-      await fs.mkdir(launcherDir, { recursive: true });
-      await fs.copyFile(game.launcherFile, path.join(launcherDir, path.basename(game.launcherFile)));
-      manifest.launcherFile = path.basename(game.launcherFile);
-    }
-    manifest.gameSize = Math.max(0, Number(game.size) || 0);
-  }
-
-  if (options.includeSaves && !cancelled) {
-    const saves = [];
-    let index = 0;
-    for (const save of game.saves || []) {
-      if (context.isCancelled()) { cancelled = true; good = false; break; }
-      if (save.selected === false) continue;
-      if (options.selectedSaves && !options.selectedSaves.has(`${game.installPath}|${save.folder}`)) continue;
-      if (!(await directoryExists(save.folder))) continue;
-      index++;
-      const relative = `saves\\${index}`;
-      context.log(`  Copying saves: ${save.folder}`);
-      try {
-        await copyTree(save.folder, path.join(root, 'saves', String(index)), context);
-        saves.push({ stored: tokenizePath(save.folder), dir: relative, size: 0, label: save.source });
-      } catch (error) {
-        if (error instanceof CancelledError) cancelled = true;
-        else context.log(`  ERROR: ${error.message}`);
-        good = false;
-      }
-    }
-    manifest.saves = saves;
-  }
-
-  manifest.id = game.id || '';
-  manifest.installPath = game.installPath || '';
-  manifest.installFolder = game.installFolder || '';
-  manifest.steamAppsDir = game.steamAppsDir || '';
-  manifest.kind = 'pcgame';
-  manifest.provider = game.provider || '';
-  manifest.name = game.name || '';
-  manifest.date = nowStamp();
-  manifest.machine = context.machine;
-  manifest.complete = good;
-  await writeManifest(root, manifest, context);
-  await writeText(path.join(root, '_about.txt'), [
-    `${game.name} (${game.provider})`,
-    `Backed up ${nowStamp()} from ${context.machine}`,
-    '',
-    `game\\      installed game files (originally ${game.installPath})`,
-    'saves\\     save data folders (numbered; manifest.json says where each one goes)',
-    'launcher\\  launcher manifest so the launcher recognises the restored game',
-    '',
-  ].join('\r\n'));
-  context.log(good ? '  OK' : '  Finished with problems');
-  return good;
+  return root;
 }
 
-async function backupEmulator(vault, emulator, duplicate, context) {
+async function backupGame(vault, game, options, context) {
+  const root = await resolveGameRoot(vault, game);
+  return withVersionedItem(root, options, context, async (stage) => {
+    const manifest = {};
+    let good = true;
+    let cancelled = false;
+
+    if (options.includeGame) {
+      if (!(await directoryExists(game.installPath))) {
+        context.log(`Install folder missing: ${game.installPath}`);
+        good = false;
+      } else {
+        context.log(`  Copying game files (${game.size || 0} bytes)...`);
+        try {
+          await copyTree(game.installPath, path.join(stage, 'game'), context);
+          manifest.hasGame = true;
+        } catch (error) {
+          if (error instanceof CancelledError) cancelled = true;
+          else context.log(`  ERROR: ${error.message}`);
+          good = false;
+        }
+      }
+      if (game.launcherFile && await fileExists(game.launcherFile)) {
+        const launcherDir = path.join(stage, 'launcher');
+        await fs.mkdir(launcherDir, { recursive: true });
+        await fs.copyFile(game.launcherFile, path.join(launcherDir, path.basename(game.launcherFile)));
+        manifest.launcherFile = path.basename(game.launcherFile);
+      }
+      manifest.gameSize = Math.max(0, Number(game.size) || 0);
+    }
+
+    if (options.includeSaves && !cancelled) {
+      const saves = [];
+      let index = 0;
+      for (const save of game.saves || []) {
+        if (context.isCancelled()) { cancelled = true; good = false; break; }
+        if (save.selected === false) continue;
+        if (options.selectedSaves && !options.selectedSaves.has(`${game.installPath}|${save.folder}`)) continue;
+        if (!(await directoryExists(save.folder))) continue;
+        index++;
+        const relative = `saves\\${index}`;
+        context.log(`  Copying saves: ${save.folder}`);
+        try {
+          await copyTree(save.folder, path.join(stage, 'saves', String(index)), context);
+          saves.push({ stored: tokenizePath(save.folder), dir: relative, size: 0, label: save.source });
+        } catch (error) {
+          if (error instanceof CancelledError) cancelled = true;
+          else context.log(`  ERROR: ${error.message}`);
+          good = false;
+        }
+      }
+      manifest.saves = saves;
+    }
+
+    manifest.id = game.id || '';
+    manifest.installPath = game.installPath || '';
+    manifest.installFolder = game.installFolder || '';
+    manifest.steamAppsDir = game.steamAppsDir || '';
+    manifest.kind = 'pcgame';
+    manifest.provider = game.provider || '';
+    manifest.name = game.name || '';
+    manifest.date = nowStamp();
+    manifest.machine = context.machine;
+    manifest.complete = good;
+    await writeManifest(stage, manifest, context);
+    await writeText(path.join(stage, '_about.txt'), [
+      `${game.name} (${game.provider})`,
+      `Backed up ${nowStamp()} from ${context.machine}`,
+      '',
+      `game\\      installed game files (originally ${game.installPath})`,
+      'saves\\     save data folders (numbered; manifest.json says where each one goes)',
+      'launcher\\  launcher manifest so the launcher recognises the restored game',
+      '',
+    ].join('\r\n'));
+    context.log(good ? '  OK' : '  Finished with problems');
+    return { good, cancelled };
+  });
+}
+
+async function backupEmulator(vault, emulator, duplicate, options, context) {
   const name = `${safeName(emulator.name)}${duplicate > 1 ? ` (${duplicate})` : ''}`;
   const root = path.join(vault, 'Emulators', name);
-  await fs.mkdir(root, { recursive: true });
-  const manifest = await readManifest(root);
-  const saves = [];
-  let good = true;
-  let index = 0;
-  const about = [`${emulator.name} (${emulator.systems})`, `Backed up ${nowStamp()}`, ''];
+  return withVersionedItem(root, options, context, async (stage) => {
+    const manifest = {};
+    const saves = [];
+    let good = true;
+    let index = 0;
+    const about = [`${emulator.name} (${emulator.systems})`, `Backed up ${nowStamp()}`, ''];
 
-  for (const comp of emulator.comps || []) {
-    if (comp.selected === false) continue;
-    if (!(comp.folder && await directoryExists(comp.folder))) continue;
-    if (context.isCancelled()) return { good: false, cancelled: true };
-    const isProgram = String(comp.label || '').startsWith('Program');
-    const sub = isProgram ? 'program' : `data${++index}`;
-    context.log(`  Copying ${isProgram ? 'program folder' : 'settings/saves'}: ${comp.folder}`);
-    try {
-      await copyTree(comp.folder, path.join(root, sub), context, comp.exclude || []);
-      saves.push({ stored: tokenizePath(comp.folder), dir: sub, size: comp.size < 0 ? 0 : (Number(comp.size) || 0), label: comp.label });
-      about.push(`${sub}\\   ${comp.label}  (from ${comp.folder})`);
-    } catch (error) {
-      if (error instanceof CancelledError) return { good: false, cancelled: true };
-      context.log(`  ERROR: ${error.message}`);
-      good = false;
+    for (const comp of emulator.comps || []) {
+      if (comp.selected === false) continue;
+      if (!(comp.folder && await directoryExists(comp.folder))) continue;
+      if (context.isCancelled()) return { good: false, cancelled: true };
+      const isProgram = String(comp.label || '').startsWith('Program');
+      const sub = isProgram ? 'program' : `data${++index}`;
+      context.log(`  Copying ${isProgram ? 'program folder' : 'settings/saves'}: ${comp.folder}`);
+      try {
+        await copyTree(comp.folder, path.join(stage, sub), context, comp.exclude || []);
+        saves.push({ stored: tokenizePath(comp.folder), dir: sub, size: comp.size < 0 ? 0 : (Number(comp.size) || 0), label: comp.label });
+        about.push(`${sub}\\   ${comp.label}  (from ${comp.folder})`);
+      } catch (error) {
+        if (error instanceof CancelledError) return { good: false, cancelled: true };
+        context.log(`  ERROR: ${error.message}`);
+        good = false;
+      }
     }
-  }
 
-  manifest.saves = saves;
-  manifest.installPath = emulator.programDir || '';
-  manifest.launcherFile = emulator.exe ? path.basename(emulator.exe) : '';
-  manifest.kind = 'emulator';
-  manifest.provider = 'Emulators';
-  manifest.name = emulator.name || '';
-  manifest.date = nowStamp();
-  manifest.machine = context.machine;
-  manifest.complete = good;
-  await writeManifest(root, manifest, context);
-  await writeText(path.join(root, '_about.txt'), `${about.join('\r\n')}\r\n`);
-  context.log(good ? '  OK' : '  Finished with problems');
-  return { good, cancelled: false };
+    manifest.saves = saves;
+    manifest.installPath = emulator.programDir || '';
+    manifest.launcherFile = emulator.exe ? path.basename(emulator.exe) : '';
+    manifest.kind = 'emulator';
+    manifest.provider = 'Emulators';
+    manifest.name = emulator.name || '';
+    manifest.date = nowStamp();
+    manifest.machine = context.machine;
+    manifest.complete = good;
+    await writeManifest(stage, manifest, context);
+    await writeText(path.join(stage, '_about.txt'), `${about.join('\r\n')}\r\n`);
+    context.log(good ? '  OK' : '  Finished with problems');
+    return { good, cancelled: false };
+  });
 }
 
-async function backupRoms(vault, roms, context) {
+async function backupRoms(vault, roms, options, context) {
   const bySystem = new Map();
   for (const rom of roms) {
     const system = rom.system && rom.system.name ? rom.system.name : 'Other';
@@ -307,116 +368,118 @@ async function backupRoms(vault, roms, context) {
   for (const [system, items] of bySystem) {
     if (context.isCancelled()) return { good: false, cancelled: true };
     const root = path.join(vault, 'ROMs', safeName(system));
-    await fs.mkdir(root, { recursive: true });
-    const manifest = await readManifest(root);
-    const files = new Map();
-    if (Array.isArray(manifest.files)) {
-      for (const record of manifest.files) {
-        if (record && typeof record.file === 'string') files.set(record.file.toLowerCase(), record);
-      }
-    }
-    context.log(`  ${system}: ${items.length} game(s)`);
-    for (const rom of items) {
-      if (context.isCancelled()) return { good: false, cancelled: true };
-      const franchise = safeName(rom.franchise || 'Other');
-      const sub = rom.parts && rom.parts.length ? path.join(franchise, safeName(rom.title)) : franchise;
-      const sources = [{ file: rom.path, isSave: false }];
-      for (const part of rom.parts || []) sources.push({ file: part, isSave: false });
-      for (const save of rom.saves || []) sources.push({ file: save, isSave: true });
-      for (const source of sources) {
-        if (!(await fileExists(source.file))) continue;
-        const relative = path.join(sub, path.basename(source.file));
-        try {
-          if (!(await copyFileInto(context, source.file, path.join(root, relative)))) continue;
-          const stat = await fs.stat(source.file);
-          files.set(relative.toLowerCase(), {
-            file: relative,
-            original: tokenizePath(source.file),
-            title: rom.title,
-            franchise: rom.franchise,
-            system,
-            size: stat.size,
-            isSave: source.isSave,
-          });
-        } catch (error) {
-          if (error instanceof CancelledError) return { good: false, cancelled: true };
-          context.log(`  ERROR: ${error.message}`);
-          allGood = false;
+    const itemResult = await withVersionedItem(root, options, context, async (stage) => {
+      const manifest = {};
+      const files = new Map();
+      let good = true;
+      context.log(`  ${system}: ${items.length} game(s)`);
+      for (const rom of items) {
+        if (context.isCancelled()) return { good: false, cancelled: true };
+        const franchise = safeName(rom.franchise || 'Other');
+        const sub = rom.parts && rom.parts.length ? path.join(franchise, safeName(rom.title)) : franchise;
+        const sources = [{ file: rom.path, isSave: false }];
+        for (const part of rom.parts || []) sources.push({ file: part, isSave: false });
+        for (const save of rom.saves || []) sources.push({ file: save, isSave: true });
+        for (const source of sources) {
+          if (!(await fileExists(source.file))) continue;
+          const relative = path.join(sub, path.basename(source.file));
+          try {
+            if (!(await copyFileInto(context, source.file, path.join(stage, relative)))) continue;
+            const stat = await fs.stat(source.file);
+            files.set(relative.toLowerCase(), {
+              file: relative,
+              original: tokenizePath(source.file),
+              title: rom.title,
+              franchise: rom.franchise,
+              system,
+              size: stat.size,
+              isSave: source.isSave,
+            });
+          } catch (error) {
+            if (error instanceof CancelledError) return { good: false, cancelled: true };
+            context.log(`  ERROR: ${error.message}`);
+            good = false;
+          }
         }
       }
-    }
-    manifest.files = Array.from(files.values());
-    manifest.kind = 'roms';
-    manifest.provider = 'ROMs';
-    manifest.name = system;
-    manifest.date = nowStamp();
-    manifest.machine = context.machine;
-    manifest.complete = allGood;
-    await writeManifest(root, manifest, context);
+      manifest.files = Array.from(files.values());
+      manifest.kind = 'roms';
+      manifest.provider = 'ROMs';
+      manifest.name = system;
+      manifest.date = nowStamp();
+      manifest.machine = context.machine;
+      manifest.complete = good;
+      await writeManifest(stage, manifest, context);
 
-    const lines = manifest.files
-      .filter((record) => !record.isSave)
-      .map((record) => `${record.franchise || ''}  |  ${record.title || ''}  |  ${record.file || ''}  |  ${record.size || 0}`)
-      .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
-    await writeText(path.join(root, '_catalog.txt'), `${system} - catalogue\r\nBacked up ${nowStamp()}\r\n\r\n${lines.join('\r\n')}\r\n`);
-    await writeText(path.join(root, '_about.txt'), [
-      `${system} games, sorted by series (Mario, Zelda, Pokemon...). Save files / save states that sat next to the games are included.`,
-      '_catalog.txt lists everything. manifest.json remembers where each file came from.',
-      '',
-    ].join('\r\n'));
+      const lines = manifest.files
+        .filter((record) => !record.isSave)
+        .map((record) => `${record.franchise || ''}  |  ${record.title || ''}  |  ${record.file || ''}  |  ${record.size || 0}`)
+        .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+      await writeText(path.join(stage, '_catalog.txt'), `${system} - catalogue\r\nBacked up ${nowStamp()}\r\n\r\n${lines.join('\r\n')}\r\n`);
+      await writeText(path.join(stage, '_about.txt'), [
+        `${system} games, sorted by series (Mario, Zelda, Pokemon...). Save files / save states that sat next to the games are included.`,
+        '_catalog.txt lists everything. manifest.json remembers where each file came from.',
+        '',
+      ].join('\r\n'));
+      return { good, cancelled: false };
+    });
+    if (itemResult.cancelled) return { good: false, cancelled: true };
+    if (!itemResult.good) allGood = false;
   }
   context.log(allGood ? '  OK' : '  Finished with problems');
   return { good: allGood, cancelled: false };
 }
 
-async function backupClip(vault, group, context) {
+async function backupClip(vault, group, options, context) {
   const root = path.join(vault, 'Clips', safeName(group.name));
-  const filesDir = path.join(root, 'files');
-  await fs.mkdir(filesDir, { recursive: true });
-  const base = path.resolve(String(group.folder || '').replace(/[\\/]+$/, ''));
-  const files = await loadClipFiles(group.folder);
-  const copied = new Set();
-  let size = 0;
-  let copiedCount = 0;
-  let good = true;
+  return withVersionedItem(root, options, context, async (stage) => {
+    const filesDir = path.join(stage, 'files');
+    await fs.mkdir(filesDir, { recursive: true });
+    const base = path.resolve(String(group.folder || '').replace(/[\\/]+$/, ''));
+    const files = await loadClipFiles(group.folder);
+    const copied = new Set();
+    let size = 0;
+    let copiedCount = 0;
+    let good = true;
 
-  for (const file of files) {
-    for (const source of [file.path, ...(file.audioTracks || [])]) {
-      if (context.isCancelled()) return { good: false, cancelled: true };
-      const key = path.resolve(source).toLowerCase();
-      if (copied.has(key)) continue;
-      copied.add(key);
-      const resolved = path.resolve(source);
-      const relative = resolved.toLowerCase().startsWith(`${base.toLowerCase()}${path.sep}`) ? resolved.slice(base.length).replace(/^[\\/]+/, '') : path.basename(source);
-      try {
-        if (await copyFileInto(context, source, path.join(filesDir, relative))) {
-          size += (await fs.stat(source)).size;
-          copiedCount++;
-        } else good = false;
-      } catch (error) {
-        if (error instanceof CancelledError) return { good: false, cancelled: true };
-        context.log(`  ERROR: ${error.message}`);
-        good = false;
+    for (const file of files) {
+      for (const source of [file.path, ...(file.audioTracks || [])]) {
+        if (context.isCancelled()) return { good: false, cancelled: true };
+        const key = path.resolve(source).toLowerCase();
+        if (copied.has(key)) continue;
+        copied.add(key);
+        const resolved = path.resolve(source);
+        const relative = resolved.toLowerCase().startsWith(`${base.toLowerCase()}${path.sep}`) ? resolved.slice(base.length).replace(/^[\\/]+/, '') : path.basename(source);
+        try {
+          if (await copyFileInto(context, source, path.join(filesDir, relative))) {
+            size += (await fs.stat(source)).size;
+            copiedCount++;
+          } else good = false;
+        } catch (error) {
+          if (error instanceof CancelledError) return { good: false, cancelled: true };
+          context.log(`  ERROR: ${error.message}`);
+          good = false;
+        }
       }
     }
-  }
 
-  const manifest = await readManifest(root);
-  manifest.saves = [{ stored: tokenizePath(group.folder), dir: 'files', size, label: 'Clips and screenshots' }];
-  manifest.kind = 'clips';
-  manifest.provider = 'Clips';
-  manifest.name = group.name;
-  manifest.date = nowStamp();
-  manifest.machine = context.machine;
-  manifest.complete = good;
-  await writeManifest(root, manifest, context);
-  await writeText(path.join(root, '_about.txt'), [
-    `Instant replays / clips and screenshots for ${group.name} (${copiedCount} files, including separate audio tracks).`,
-    `Original folder: ${group.folder}`,
-    '',
-  ].join('\r\n'));
-  context.log(good ? '  OK' : '  Finished with problems');
-  return { good, cancelled: false };
+    const manifest = {};
+    manifest.saves = [{ stored: tokenizePath(group.folder), dir: 'files', size, label: 'Clips and screenshots' }];
+    manifest.kind = 'clips';
+    manifest.provider = 'Clips';
+    manifest.name = group.name;
+    manifest.date = nowStamp();
+    manifest.machine = context.machine;
+    manifest.complete = good;
+    await writeManifest(stage, manifest, context);
+    await writeText(path.join(stage, '_about.txt'), [
+      `Instant replays / clips and screenshots for ${group.name} (${copiedCount} files, including separate audio tracks).`,
+      'Original folder is recorded in manifest.json.',
+      '',
+    ].join('\r\n'));
+    context.log(good ? '  OK' : '  Finished with problems');
+    return { good, cancelled: false };
+  });
 }
 
 async function directoryExists(directory) {
@@ -442,6 +505,7 @@ async function backupGames(options) {
   const isCancelled = options.isCancelled || (() => false);
   const includeGame = options.includeGame !== false;
   const includeSaves = options.includeSaves !== false;
+  const retention = options.retention || defaultRetention();
 
   let totalBytes = 0;
   for (const game of games) {
@@ -464,6 +528,7 @@ async function backupGames(options) {
   let lastReport = 0;
   const context = {
     machine: options.machine || process.env.COMPUTERNAME || 'Windows PC',
+    deepIntegrity: options.deepVerify === true || options.deepIntegrity === true,
     copiedBytes: 0,
     copiedFiles: 0,
     skipped: 0,
@@ -484,7 +549,7 @@ async function backupGames(options) {
     items.push({
       name: game.name,
       label: `${game.provider}: ${game.name}`,
-      run: () => backupGame(vault, game, { includeGame, includeSaves, selectedSaves: options.selectedSaves }, context),
+      run: () => backupGame(vault, game, { includeGame, includeSaves, selectedSaves: options.selectedSaves, retention }, context),
     });
   }
 
@@ -496,7 +561,7 @@ async function backupGames(options) {
     items.push({
       name: emulator.name,
       label: `Emulators: ${emulator.name}`,
-      run: () => backupEmulator(vault, emulator, occurrence, context),
+      run: () => backupEmulator(vault, emulator, occurrence, { retention }, context),
     });
   }
   // One manifest per console, so group ROMs into a single item per system.
@@ -507,10 +572,10 @@ async function backupGames(options) {
     romSystems.get(system).push(rom);
   }
   for (const [system, list] of romSystems) {
-    items.push({ name: system, label: `ROMs: ${system} (${list.length})`, run: () => backupRoms(vault, list, context) });
+    items.push({ name: system, label: `ROMs: ${system} (${list.length})`, run: () => backupRoms(vault, list, { retention }, context) });
   }
   for (const clip of clips) {
-    items.push({ name: clip.name, label: `Clips: ${clip.name}`, run: () => backupClip(vault, clip, context) });
+    items.push({ name: clip.name, label: `Clips: ${clip.name}`, run: () => backupClip(vault, clip, { retention }, context) });
   }
 
   let ok = 0;

@@ -1,18 +1,20 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { ClipsView } from '@/components/clips-view';
 import { CoverGrid, type CoverEntry } from '@/components/cover-grid';
 import { DetailsModal, type DetailRow } from '@/components/details-modal';
 import { huskApi } from '@/lib/husk-api';
 import { emulatorArt, emulatorKey, gameArt, romArt, romGroupName, type LibrarySelection } from '@/lib/library';
 
-type LibraryTab = 'games' | 'emulators' | 'roms';
+type LibraryTab = 'games' | 'emulators' | 'roms' | 'clips';
 type SaveKind = 'games' | 'emulators';
 
 const tabInfo: Record<LibraryTab, { label: string; add: string; folderKind: HuskLibraryFolderKind }> = {
   games: { label: 'Games', add: 'Add game folder', folderKind: 'games' },
   emulators: { label: 'Emulators', add: 'Add emulator folder', folderKind: 'emulators' },
   roms: { label: 'ROMs', add: 'Add ROM folder', folderKind: 'roms' },
+  clips: { label: 'Clips', add: 'Add clip folder', folderKind: 'clips' },
 };
 
 function matches(query: string, ...values: string[]) {
@@ -41,16 +43,17 @@ export function LibraryView({ result, scanning, scanStage, scanCached, scannedAt
   const [tab, setTab] = useState<LibraryTab>('games');
   const [query, setQuery] = useState('');
   const [romMode, setRomMode] = useState<'console' | 'franchise'>('console');
-  const [modal, setModal] = useState<{ tab: LibraryTab; key: string } | null>(null);
+  const [modal, setModal] = useState<{ tab: Exclude<LibraryTab, 'clips'>; key: string } | null>(null);
 
   const counts = {
     games: result?.games.length || 0,
     emulators: result?.emulators.length || 0,
     roms: result?.roms.length || 0,
+    clips: result?.clips.length || 0,
   };
 
   const entries = useMemo<CoverEntry[]>(() => {
-    if (!result) return [];
+    if (!result || tab === 'clips') return [];
     const search = query.trim().toLowerCase();
     if (tab === 'games') {
       return result.games
@@ -101,8 +104,10 @@ export function LibraryView({ result, scanning, scanStage, scanCached, scannedAt
       }));
   }, [result, tab, query, romMode, formatBytes]);
 
-  const activeSelection = tab === 'games' ? selection.games : tab === 'emulators' ? selection.emulators : selection.roms;
-  const selectedCount = entries.filter((entry) => activeSelection.has(entry.key)).length;
+  const activeSelection = tab === 'games' ? selection.games : tab === 'emulators' ? selection.emulators : tab === 'roms' ? selection.roms : selection.clips;
+  const selectedCount = tab === 'clips'
+    ? (result?.clips || []).filter((clip) => selection.clips.has(clip.folder)).length
+    : entries.filter((entry) => activeSelection.has(entry.key)).length;
 
   const detail = useMemo(() => {
     if (!modal || !result) return null;
@@ -179,7 +184,6 @@ export function LibraryView({ result, scanning, scanStage, scanCached, scannedAt
 
   async function addItemFolder() {
     if (!modal || !detail || !detail.canAddFolder) return;
-    if (modal.tab === 'roms') return;
     const kind: SaveKind = modal.tab === 'games' ? 'games' : 'emulators';
     try {
       const folder = await huskApi.chooseFolder(kind === 'games' ? 'Pick a folder where this game keeps its saves' : 'Pick a folder to include with this emulator');
@@ -195,36 +199,67 @@ export function LibraryView({ result, scanning, scanStage, scanCached, scannedAt
 
   return <>
     <header className="page-header">
-      <div><div className="eyebrow">YOUR COLLECTION</div><h1>Library</h1><p>Tick covers to choose what goes in a backup. Click a cover for details.</p></div>
-      <button className="button primary" onClick={onRescan} disabled={scanning}>Rescan</button>
+      <div>
+        <div className="eyebrow">Your collection</div>
+        <h1>Library</h1>
+        <p>Tick covers to choose what goes in a backup. Click a cover for details.</p>
+      </div>
+      <button type="button" className="button primary" onClick={onRescan} disabled={scanning}>{scanning ? 'Scanning…' : 'Rescan'}</button>
     </header>
-    {scanStage && <div className="progress-line">{scanStage}</div>}
+    {scanning && scanStage && <div className="scan-line" role="status"><span className="spinner" aria-hidden="true" />{scanStage}</div>}
 
-    <div className="tabs">
-      {(Object.keys(tabInfo) as LibraryTab[]).map((id) => <button key={id} type="button" className={`tab ${tab === id ? 'on' : ''}`} onClick={() => { setTab(id); setQuery(''); }}>
+    <div className="tabs" role="tablist" aria-label="Library sections">
+      {(Object.keys(tabInfo) as LibraryTab[]).map((id) => <button
+        key={id}
+        type="button"
+        role="tab"
+        aria-selected={tab === id}
+        className={`tab ${tab === id ? 'on' : ''}`}
+        onClick={() => { setTab(id); setQuery(''); setModal(null); }}
+      >
         {tabInfo[id].label}<span className="k">{counts[id]}</span>
       </button>)}
     </div>
 
-    <div className="lib-tools">
-      <label className="field"><span>⌕</span><input value={query} placeholder="Search" onChange={(event) => setQuery(event.target.value)} /></label>
-      {tab === 'roms' && <select className="sel" value={romMode} onChange={(event) => setRomMode(event.target.value === 'franchise' ? 'franchise' : 'console')}>
-        <option value="console">Group by console</option>
-        <option value="franchise">Group by franchise</option>
-      </select>}
-      <button className="button secondary" onClick={() => onToggleMany(tab, entries.map((entry) => entry.key), true)} disabled={entries.length === 0}>Select all shown</button>
-      <button className="button secondary ghost" onClick={() => onToggleMany(tab, entries.map((entry) => entry.key), false)} disabled={selectedCount === 0}>Clear</button>
-      <div className="sp" />
-      <button className="button secondary" onClick={() => onAddFolder(tabInfo[tab].folderKind)}>{tabInfo[tab].add}</button>
-    </div>
+    {tab === 'clips' ? <ClipsView
+      embedded
+      clips={result?.clips || []}
+      scanning={scanning}
+      scanStage={scanStage}
+      formatBytes={formatBytes}
+      selection={selection.clips}
+      onToggle={(folder) => onToggle('clips', folder)}
+      onToggleMany={(folders, on) => onToggleMany('clips', folders, on)}
+      onRescan={onRescan}
+      onAddFolder={() => onAddFolder('clips')}
+      onOpenPath={onOpenPath}
+      onShowPath={onShowPath}
+      onMessage={onMessage}
+    /> : <>
+      <div className="lib-tools">
+        <label className="field">
+          <svg className="field-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
+          <input value={query} aria-label="Search library" placeholder="Search" onChange={(event) => setQuery(event.target.value)} />
+        </label>
+        {tab === 'roms' && <select className="sel" aria-label="Group ROMs" value={romMode} onChange={(event) => setRomMode(event.target.value === 'franchise' ? 'franchise' : 'console')}>
+          <option value="console">Group by console</option>
+          <option value="franchise">Group by franchise</option>
+        </select>}
+        <button type="button" className="button secondary" onClick={() => onToggleMany(tab, entries.map((entry) => entry.key), true)} disabled={entries.length === 0}>Select all shown</button>
+        <button type="button" className="button secondary ghost" onClick={() => onToggleMany(tab, entries.map((entry) => entry.key), false)} disabled={selectedCount === 0}>Clear</button>
+        <div className="sp" />
+        <button type="button" className="button secondary" onClick={() => onAddFolder(tabInfo[tab].folderKind)}>{tabInfo[tab].add}</button>
+      </div>
 
-    <CoverGrid entries={entries} selected={activeSelection} onToggle={(key) => onToggle(tab, key)} onToggleMany={(keys, on) => onToggleMany(tab, keys, on)} onOpen={(key) => setModal({ tab, key })}
-      emptyTitle={scanning ? 'Scanning...' : query ? 'No matches' : 'Nothing here yet'} emptyText={scanning ? 'This runs in the background. You can keep using Husk.' : query ? 'Try a different search.' : emptyText} />
+      <CoverGrid entries={entries} selected={activeSelection} onToggle={(key) => onToggle(tab, key)} onToggleMany={(keys, on) => onToggleMany(tab, keys, on)} onOpen={(key) => setModal({ tab, key })}
+        emptyTitle={scanning ? 'Scanning…' : query ? 'No matches' : 'Nothing here yet'}
+        emptyText={scanning ? 'This runs in the background. You can keep using Husk.' : query ? 'Try a different search.' : emptyText} />
 
-    <div className="library-foot">
-      <span>{scanCached ? 'Cached result' : 'Fresh scan'}{scannedAt ? ` · ${new Date(scannedAt).toLocaleString()}` : ''} · {selectedCount} selected in this tab</span>
-      {result?.notes?.length ? <span className="library-notes" title={result.notes.join('\n')}>{result.notes.length} scan note(s)</span> : null}
-    </div>
+      <div className="library-foot">
+        <span>{scanCached ? 'Cached result' : 'Fresh scan'}{scannedAt ? ` · ${new Date(scannedAt).toLocaleString()}` : ''} · {selectedCount} selected in this tab</span>
+        {result?.notes?.length ? <span className="library-notes" title={result.notes.join('\n')}>{result.notes.length} scan note(s)</span> : null}
+      </div>
+    </>}
 
     {detail && modal && <DetailsModal {...detail} onClose={() => setModal(null)} onAddFolder={addItemFolder} />}
   </>;

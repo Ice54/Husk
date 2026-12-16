@@ -1,14 +1,24 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { createWriteStream } = require('node:fs');
+const { createWriteStream, createReadStream } = require('node:fs');
 const { createGzip } = require('node:zlib');
 const { once } = require('node:events');
+const crypto = require('node:crypto');
+
+async function hashFile(filename) {
+  const hash = crypto.createHash('sha256');
+  const stream = createReadStream(filename);
+  for await (const chunk of stream) hash.update(chunk);
+  return hash.digest('hex');
+}
 
 // Writes the same format as backend/Integrity.cs: one JSON line per file plus an end footer.
+// New backups may add an optional sha256 field when deep verification is enabled; older readers ignore it.
 async function buildIntegrityIndex(root, options = {}) {
   const indexPath = path.join(root, options.filename || '_integrity.jsonl.gz');
   const temp = `${indexPath}.tmp`;
   const onProgress = options.onProgress || (() => {});
+  const deep = options.deep === true;
   let count = 0;
   let bytes = 0;
   let partial = 0;
@@ -42,14 +52,18 @@ async function buildIntegrityIndex(root, options = {}) {
         if (!stat.isFile()) continue;
         if (entry.name.toLowerCase().endsWith('.gvpart')) { partial++; complete = false; continue; }
         const relative = path.relative(root, full).replace(/\//g, '\\');
-        await write({ type: 'file', path: relative, size: stat.size });
+        const record = { type: 'file', path: relative, size: stat.size };
+        if (deep) {
+          try { record.sha256 = await hashFile(full); } catch { complete = false; }
+        }
+        await write(record);
         count++;
         bytes += stat.size;
         if (count % 500 === 0) onProgress({ indexed: count, bytes });
       }
     }
 
-    await write({ type: 'end', version: 1, count, bytes, partial, complete });
+    await write({ type: 'end', version: 1, count, bytes, partial, complete, ...(deep ? { hashes: 'sha256' } : {}) });
     gzip.end();
     await finished;
     await fs.rm(indexPath, { force: true });
@@ -65,4 +79,4 @@ async function buildIntegrityIndex(root, options = {}) {
   return { written, count, bytes, partial, complete };
 }
 
-module.exports = { buildIntegrityIndex };
+module.exports = { buildIntegrityIndex, hashFile };

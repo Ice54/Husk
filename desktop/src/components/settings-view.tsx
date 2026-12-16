@@ -1,12 +1,14 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { ErrorReportDialog } from '@/components/error-report-dialog';
 import { huskApi } from '@/lib/husk-api';
 
-type SettingsTab = 'preferences' | 'schedule' | 'library' | 'system' | 'about';
+export type SettingsTab = 'preferences' | 'retention' | 'schedule' | 'library' | 'system' | 'about';
 
 const tabs: Array<{ id: SettingsTab; label: string }> = [
   { id: 'preferences', label: 'Preferences' },
+  { id: 'retention', label: 'Versions & retention' },
   { id: 'schedule', label: 'Backup schedule' },
   { id: 'library', label: 'Library & art' },
   { id: 'system', label: 'System' },
@@ -17,9 +19,7 @@ const pageOptions: Array<{ value: HuskPage | 'remember'; label: string }> = [
   { value: 'remember', label: 'Remember last page' },
   { value: 'home', label: 'Home' },
   { value: 'library', label: 'Library' },
-  { value: 'clips', label: 'Clips' },
-  { value: 'backup', label: 'Backup' },
-  { value: 'restore', label: 'Restore' },
+  { value: 'backups', label: 'Backups' },
   { value: 'activity', label: 'Activity' },
   { value: 'settings', label: 'Settings' },
 ];
@@ -77,6 +77,8 @@ export function SettingsView({
   onAddFolder,
   onRemoveFolder,
   onRestartAdmin,
+  onOpenVersions,
+  requestedTab,
 }: {
   settings: HuskSettings | null;
   admin: boolean;
@@ -89,11 +91,18 @@ export function SettingsView({
   onAddFolder: (kind: HuskLibraryFolderKind) => Promise<void> | void;
   onRemoveFolder: (kind: HuskLibraryFolderKind, folder: string) => Promise<void> | void;
   onRestartAdmin: () => Promise<{ ok: boolean; error: string }>;
+  onOpenVersions?: () => void;
+  requestedTab?: SettingsTab | null;
 }) {
   const [tab, setTab] = useState<SettingsTab>('preferences');
   const [key, setKey] = useState(settings?.gridKey || '');
   const [status, setStatus] = useState('');
   const [busyPref, setBusyPref] = useState(false);
+  const [retentionMode, setRetentionMode] = useState<'count' | 'all'>(settings?.retention.mode || 'count');
+  const [retentionKeep, setRetentionKeep] = useState(settings?.retention.keep || 3);
+  const [retentionStatus, setRetentionStatus] = useState('');
+  const [savingRetention, setSavingRetention] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
 
   const [scheduleInfo, setScheduleInfo] = useState<HuskScheduleInfo | null>(null);
   const [scheduleDraft, setScheduleDraft] = useState<HuskSchedule | null>(null);
@@ -114,6 +123,19 @@ export function SettingsView({
   const [adminError, setAdminError] = useState('');
 
   useEffect(() => { setKey(settings?.gridKey || ''); }, [settings?.gridKey]);
+
+  useEffect(() => {
+    if (!settings?.retention) return;
+    setRetentionMode(settings.retention.mode);
+    setRetentionKeep(settings.retention.keep);
+  }, [settings?.retention.mode, settings?.retention.keep]);
+
+  useEffect(() => {
+    if (requestedTab) {
+      setTab(requestedTab);
+      setStatus('');
+    }
+  }, [requestedTab]);
 
   useEffect(() => {
     if (tab !== 'system') return;
@@ -148,6 +170,35 @@ export function SettingsView({
   }, [tab]);
 
   const prefs = settings?.preferences;
+
+  async function saveRetention() {
+    setSavingRetention(true);
+    setRetentionStatus('');
+    try {
+      const updated = await huskApi.updateRetention({
+        mode: retentionMode,
+        keep: Math.min(100, Math.max(1, Math.round(Number(retentionKeep) || 3))),
+      });
+      onSettingsChange(updated);
+      setRetentionMode(updated.retention.mode);
+      setRetentionKeep(updated.retention.keep);
+      setRetentionStatus(updated.retention.mode === 'all'
+        ? 'Saved. Husk will keep all versions from now on.'
+        : updated.retention.keep === 1
+          ? 'Saved. Husk will keep only the latest version per item after the next successful backup.'
+          : `Saved. Husk will keep the latest ${updated.retention.keep} versions per item after the next successful backup.`);
+    } catch (error) {
+      setRetentionStatus(error instanceof Error ? error.message : 'Could not save retention settings.');
+    } finally {
+      setSavingRetention(false);
+    }
+  }
+
+  function quickRetention(mode: 'count' | 'all', keep?: number) {
+    setRetentionMode(mode);
+    if (mode === 'count' && keep) setRetentionKeep(keep);
+    setRetentionStatus('');
+  }
 
   async function updatePrefs(patch: Partial<HuskPreferences>, message = 'Preferences saved.') {
     setBusyPref(true);
@@ -314,13 +365,82 @@ export function SettingsView({
           <input type="checkbox" checked={prefs?.restoreSafety !== false} onChange={(event) => void updatePrefs({ restoreSafety: event.target.checked })} disabled={busyPref} />
           <span><strong>Keep safety copies by default</strong><small className="muted">Copy replaced data to Documents\Husk Restore Safety before restoring.</small></span>
         </label>
+        <label className="setting-row check-setting">
+          <input type="checkbox" checked={prefs?.backupDeepVerify === true} onChange={(event) => void updatePrefs({ backupDeepVerify: event.target.checked })} disabled={busyPref} />
+          <span><strong>Deep verify new backups (SHA-256)</strong><small className="muted">Hash copied files so Verify can detect silent corruption. Slower; older backups without hashes fall back to size checks.</small></span>
+        </label>
       </div>
       {status && <div className="settings-status">{status}</div>}
     </div>}
 
+    {tab === 'retention' && <div className="settings-stack">
+      <div className="card settings-card">
+        <div className="section-head">
+          <div>
+            <h2>Backup versions &amp; retention</h2>
+            <p className="muted">Husk keeps the latest copy of each item in its usual folder and stores older dated versions in a hidden <code>.husk-history</code> folder beside it. Choose how many versions to keep per item. The default is the latest 3, and you can raise it as high as you like.</p>
+          </div>
+        </div>
+        <div className="retention-current card inner-card">
+          <span className="muted">Current setting</span>
+          <strong>{settings?.retention.mode === 'all' ? 'Keep all versions' : settings?.retention.keep === 1 ? 'Keep only the latest version per item' : `Keep the latest ${settings?.retention.keep ?? 3} versions per item`}</strong>
+        </div>
+        <div className="retention-modes">
+          <label className={`retention-option ${retentionMode === 'count' ? 'on' : ''}`}>
+            <input type="radio" name="retention-mode" checked={retentionMode === 'count'} onChange={() => quickRetention('count')} />
+            <span>
+              <strong>Keep a limited number of versions</strong>
+              <small className="muted">Keep the newest N versions per item. Older unpinned versions are removed only after a successful backup. The latest version is never deleted.</small>
+            </span>
+          </label>
+          {retentionMode === 'count' && <div className="retention-count-row">
+            <span className="muted">Versions to keep</span>
+            <button type="button" className="button secondary small" aria-label="Keep one fewer version" onClick={() => setRetentionKeep((value) => Math.max(1, value - 1))} disabled={retentionKeep <= 1}>−</button>
+            <input
+              className="text-input narrow retention-number"
+              type="number"
+              min={1}
+              max={100}
+              aria-label="Versions to keep per item"
+              value={retentionKeep}
+              onChange={(event) => setRetentionKeep(Math.min(100, Math.max(1, Math.round(Number(event.target.value) || 1))))}
+            />
+            <button type="button" className="button secondary small" aria-label="Keep one more version" onClick={() => setRetentionKeep((value) => Math.min(100, value + 1))} disabled={retentionKeep >= 100}>+</button>
+            <div className="quick-chips">
+              {[1, 3, 5, 10, 25, 50].map((value) => <button
+                key={value}
+                type="button"
+                className={`quick-chip ${retentionKeep === value ? 'on' : ''}`}
+                onClick={() => setRetentionKeep(value)}
+              >{value === 1 ? 'Latest only' : `${value} versions`}</button>)}
+            </div>
+            <small className="muted">Enter any number from 1 to 100, so you can keep more than 3 whenever you want.</small>
+          </div>}
+          <label className={`retention-option ${retentionMode === 'all' ? 'on' : ''}`}>
+            <input type="radio" name="retention-mode" checked={retentionMode === 'all'} onChange={() => quickRetention('all')} />
+            <span>
+              <strong>Keep all versions</strong>
+              <small className="muted">Never prune automatically. You can still pin or delete individual old versions yourself.</small>
+            </span>
+          </label>
+        </div>
+        <div className="schedule-actions">
+          <button type="button" className="button primary" onClick={() => void saveRetention()} disabled={savingRetention}>{savingRetention ? 'Saving…' : 'Save retention'}</button>
+          {onOpenVersions && <button type="button" className="button secondary" onClick={onOpenVersions}>Pin or delete versions in Backups</button>}
+        </div>
+        {retentionStatus && <div className="settings-status">{retentionStatus}</div>}
+        <div className="meta-list">
+          <div className="meta-row"><span>When pruning runs</span><code>Only after a successful backup</code></div>
+          <div className="meta-row"><span>Protected versions</span><code>Pinned versions and the current version are never deleted</code></div>
+          <div className="meta-row"><span>Changing this setting</span><code>Applies from the next successful backup; existing versions stay until then</code></div>
+          <div className="meta-row"><span>Where older versions live</span><code>Item folder \ .husk-history \ &lt;version&gt;</code></div>
+        </div>
+      </div>
+    </div>}
+
     {tab === 'schedule' && <div className="settings-stack">
       <div className="card settings-card">
-        <div className="section-head"><div><h2>Automatic backups</h2><p className="muted">Scheduled backups refresh the existing latest copy of each item. They do not create dated snapshots.</p></div></div>
+        <div className="section-head"><div><h2>Automatic backups</h2><p className="muted">Scheduled backups create a dated version just like manual backups. Retention runs after each successful backup.</p></div></div>
         {loadingSchedule && !scheduleDraft ? <p className="muted">Loading schedule…</p> : !scheduleDraft ? <p className="muted">Schedule not available yet.</p> : <>
           <label className="setting-row check-setting">
             <input type="checkbox" checked={scheduleDraft.enabled} onChange={(event) => patchSchedule({ enabled: event.target.checked })} />
@@ -387,7 +507,7 @@ export function SettingsView({
         <div className="meta-list">
           <div className="meta-row"><span>Last automatic run</span><code>{formatWhen(scheduleInfo?.state?.lastScheduleRun || '')}</code></div>
           <div className="meta-row"><span>Windows task (when closed)</span><code>{scheduleDraft.runWhenClosed ? (scheduleInfo?.task?.ok === false ? `Problem: ${scheduleInfo.task.error}` : 'Will be registered when saved') : 'Not used'}</code></div>
-          <div className="meta-row"><span>Behavior</span><code>Keeps one fresh latest copy per item</code></div>
+          <div className="meta-row"><span>Behavior</span><code>Creates a new dated version per item, then applies version retention</code></div>
         </div>
         {scheduleMessage && <div className="settings-status">{scheduleMessage}</div>}
       </div>}
@@ -446,10 +566,17 @@ export function SettingsView({
       </div>
 
       <div className="card settings-card">
-        <div className="section-head"><div><h2>Data & logs</h2><p className="muted">Husk stores settings, logs, notifications, and schedules locally in your Windows user data folder.</p></div></div>
+        <div className="section-head"><div><h2>Data &amp; logs</h2><p className="muted">Husk stores settings, logs, notifications, and schedules locally in your Windows user data folder.</p></div></div>
         <div className="folder-row"><span>Destination: {settings?.destination || 'Not set'}</span></div>
         <div className="schedule-actions">
-          <button type="button" className="button secondary" onClick={() => void onOpenData()}>Open Husk data & log folder</button>
+          <button type="button" className="button secondary" onClick={() => void onOpenData()}>Open Husk data &amp; log folder</button>
+        </div>
+      </div>
+
+      <div className="card settings-card">
+        <div className="section-head"><div><h2>Problem report</h2><p className="muted">Build a local report with app details and recent logs. Paths, usernames, and secrets are redacted before preview. Nothing is uploaded automatically; copy it, save it under AppData\Husk\reports, or open a prefilled GitHub issue.</p></div></div>
+        <div className="schedule-actions">
+          <button type="button" className="button secondary" onClick={() => setReportOpen(true)}>Preview problem report…</button>
         </div>
       </div>
     </div>}
@@ -471,5 +598,11 @@ export function SettingsView({
         </div>
       </div>
     </div>}
+    {reportOpen && <ErrorReportDialog
+      onClose={() => setReportOpen(false)}
+      onMessage={(message, kind) => {
+        if (kind === 'error') setStatus(message);
+      }}
+    />}
   </div>;
 }

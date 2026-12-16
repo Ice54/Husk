@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-15 (UI/UX overhaul, backup versions + retention, version-aware restore, error reports)
+
+### Added
+- **5-destination navigation:** Home, Library (Games / Emulators / ROMs / Clips tabs), Backups (Back up / Restore tabs), Activity, and Settings. Clips keep the existing browser/player inside the Library tab; clip editor polish is still deferred.
+- **Tokenized theme layer:** semantic CSS tokens for colors, radii, shadows, spacing, and typography, with Segoe UI Variable / Segoe UI and swappable `[data-theme]` blocks. No component CSS needs to change to add a theme.
+- **Transient status and global job indicator:** scan/status messages appear in a small contextual bar that auto-dismisses after a few seconds, clears on navigation, and never piles up between menus. Durable events stay in notifications/Activity, and active backups/restores show a pulsing job indicator with a view shortcut in the sidebar.
+- **Backup versions and retention:** each successful backup adds a dated version per item. The newest copy stays at the legacy-compatible item root; older versions live under `.husk-history\<versionId>` and work is staged in `.husk-work\<versionId>` before an atomic promotion. Default retention is the latest **3** versions per item, and Settings → Versions & retention lets the user keep any count from 1 to 100 (quick presets 1/3/5/10/25/50), keep only the latest, or keep all versions. Versions can be pinned and old versions deleted individually; pruning runs only after a successful backup and never deletes pinned versions, the current version, or the last remaining version. Failed backups do not prune. Scheduled backups now create dated versions too.
+- **Deep verification:** optional per-file SHA-256 hashes at backup time (`Deep verify new backups`) and on-demand deep verification in Restore; legacy backups without hashes fall back to inventory/size checks.
+- **Staged restore workspace:** choose backups → preset (Full / Saves & settings / Game files / Custom) or individual components → version timeline per item → optionally override the version for a specific component → setup (original/custom target, merge/replace conflict mode, safety copies, clip custom target, opt-in delete-after-restore) → dry-run plan preview with targets, conflicts, safety copies, blocked reasons, and warnings → progress → structured per-item/component results with retry for failed components. Restoring never deletes backup versions unless delete-after-restore is explicitly enabled, and pinned versions are skipped by cleanup.
+- **Local error reports:** Settings → System / error dialog builds a sanitized report (app, OS/arch/admin, FFmpeg, schedule, recent logs opt-in) with usernames, paths, and secret-like values redacted; the user can copy it, save it under `%AppData%\Husk\reports\`, or open a prefilled GitHub issue at `Ice54/Husk`. Nothing is uploaded automatically.
+- **Tests and docs:** new retention, restore-plan, and error-report tests; `desktop/API.md` documents the new retention, version, deep-verify, restore-plan, job-state, and error-report IPC.
+
+### Changed
+- `backup.cjs` / `backup-service.cjs` / `restore.cjs` / `settings.cjs` now understand version history, component catalogs, per-component overrides, conflict modes, safety copies for clips, and structured results while preserving the legacy folder/manifest layout.
+- Settings startup pages and notifications map legacy `clips`/`backup`/`restore` page names to the new destinations.
+
+### Verified
+- `npm test` (85 passing, including retention/restore-plan/error-report), `npm run typecheck`, `npm run build`, `node --check` on main/preload/services, and packaged-app CDP smoke test (see `requests/WORK_LOG.md` W-014).
+
 ## 2026-12-15 (desktop UX fixes, preferences, automatic backups, notifications)
 
 ### Added
