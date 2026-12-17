@@ -13,7 +13,9 @@ export function useDialog<T extends HTMLElement>(ref: RefObject<T | null>, onClo
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const focusable = () => Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((element) => !element.hasAttribute('hidden'));
     const first = focusable()[0];
-    if (first) first.focus(); else { node.tabIndex = -1; node.focus(); }
+    if (!node.contains(document.activeElement)) {
+      if (first) first.focus(); else { node.tabIndex = -1; node.focus(); }
+    }
     const handler = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();

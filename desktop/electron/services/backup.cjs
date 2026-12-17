@@ -245,10 +245,12 @@ async function backupGame(vault, game, options, context) {
         context.log(`Install folder missing: ${game.installPath}`);
         good = false;
       } else {
-        context.log(`  Copying game files (${game.size || 0} bytes)...`);
+        context.log('  Copying game files...');
+        const copiedBefore = context.copiedBytes;
         try {
           await copyTree(game.installPath, path.join(stage, 'game'), context);
           manifest.hasGame = true;
+          manifest.gameSize = Math.max(0, context.copiedBytes - copiedBefore);
         } catch (error) {
           if (error instanceof CancelledError) cancelled = true;
           else context.log(`  ERROR: ${error.message}`);
@@ -261,7 +263,7 @@ async function backupGame(vault, game, options, context) {
         await fs.copyFile(game.launcherFile, path.join(launcherDir, path.basename(game.launcherFile)));
         manifest.launcherFile = path.basename(game.launcherFile);
       }
-      manifest.gameSize = Math.max(0, Number(game.size) || 0);
+      if (manifest.gameSize === undefined) manifest.gameSize = Math.max(0, Number(game.size) || 0);
     }
 
     if (options.includeSaves && !cancelled) {
@@ -275,9 +277,10 @@ async function backupGame(vault, game, options, context) {
         index++;
         const relative = `saves\\${index}`;
         context.log(`  Copying saves: ${save.folder}`);
+        const copiedBefore = context.copiedBytes;
         try {
           await copyTree(save.folder, path.join(stage, 'saves', String(index)), context);
-          saves.push({ stored: tokenizePath(save.folder), dir: relative, size: 0, label: save.source });
+          saves.push({ stored: tokenizePath(save.folder), dir: relative, size: Math.max(0, context.copiedBytes - copiedBefore), label: save.source });
         } catch (error) {
           if (error instanceof CancelledError) cancelled = true;
           else context.log(`  ERROR: ${error.message}`);

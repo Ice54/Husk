@@ -40,6 +40,16 @@ interface TransientStatus {
   kind?: 'info' | 'success' | 'error';
 }
 
+function StatusGlyph({ kind }: { kind?: TransientStatus['kind'] }) {
+  if (kind === 'success') return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 6.5" /></svg>;
+  if (kind === 'error') return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5v7.5M12 17.5h.01" /></svg>;
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5M12 8h.01" /></svg>;
+}
+
+function CloseGlyph() {
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>;
+}
+
 export default function Home() {
   const [page, setPage] = useState<Page>('home');
   const [backupsTab, setBackupsTab] = useState<BackupsTab>('backup');
@@ -430,9 +440,9 @@ export default function Home() {
 
       <section className="content">
         {transient && <div key={transient.id} className={`transient-bar kind-${transient.kind || 'info'}`} role="status">
-          <span>{transient.kind === 'success' ? '✓' : transient.kind === 'error' ? '!' : 'i'}</span>
+          <span className="transient-icon" aria-hidden="true"><StatusGlyph kind={transient.kind} /></span>
           <span className="transient-text">{transient.text}</span>
-          <button type="button" className="transient-close" aria-label="Dismiss status" onClick={dismissTransient}>✕</button>
+          <button type="button" className="transient-close" aria-label="Dismiss status" onClick={dismissTransient}><CloseGlyph /></button>
         </div>}
 
         {page === 'home' ? <>

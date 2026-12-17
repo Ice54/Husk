@@ -19,7 +19,7 @@ export function ClipsView({ clips, scanning, scanStage, formatBytes, selection, 
   onAddFolder: () => void;
   onOpenPath: (value: string) => void;
   onShowPath: (value: string) => void;
-  onMessage: (message: string) => void;
+  onMessage: (message: string, kind?: string) => void;
   embedded?: boolean;
 }) {
   const [query, setQuery] = useState('');
@@ -52,12 +52,12 @@ export function ClipsView({ clips, scanning, scanStage, formatBytes, selection, 
   const active = clips.find((group) => group.folder === modal) || null;
 
   useEffect(() => {
-    if (!modal) { setFiles([]); return; }
+    if (!modal) { setFiles([]); return undefined; }
     let live = true;
     setLoading(true);
     huskApi.getClipFiles(modal)
       .then((found) => { if (live) setFiles(found); })
-      .catch((error: unknown) => { if (live) onMessage(error instanceof Error ? error.message : 'Could not read this clip folder.'); })
+      .catch((error: unknown) => { if (live) onMessage(error instanceof Error ? error.message : 'Could not read this clip folder.', 'error'); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
   }, [modal, onMessage]);
@@ -69,6 +69,15 @@ export function ClipsView({ clips, scanning, scanStage, formatBytes, selection, 
     size: formatBytes(file.size),
     onOpen: () => setPlayer(file),
   })), [files, formatBytes]);
+
+  async function refreshFiles(folder: string) {
+    try {
+      const found = await huskApi.getClipFiles(folder);
+      setFiles(found);
+    } catch {
+      // The next open of the folder will retry; keep the current list usable.
+    }
+  }
 
   return <>
     {!embedded && <header className="page-header">
@@ -96,7 +105,7 @@ export function ClipsView({ clips, scanning, scanStage, formatBytes, selection, 
       <span>{clips.length} clip folder{clips.length === 1 ? '' : 's'} · {entries.filter((entry) => selection.has(entry.key)).length} selected</span>
     </div>
 
-    {active && <DetailsModal
+    {active && !player && <DetailsModal
       title={active.name}
       tag="Clips"
       art={clipArt(active)}
@@ -113,17 +122,34 @@ export function ClipsView({ clips, scanning, scanStage, formatBytes, selection, 
       selected={selection.has(active.folder)}
       onToggleSelected={() => onToggle(active.folder)}
       onAddFolder={() => { }}
-      onClose={() => { if (!player) setModal(null); }}
+      onClose={() => setModal(null)}
     />}
 
-    {player && <ClipPlayer key={player.path} file={player} onClose={() => setPlayer(null)} onShowPath={onShowPath} onDelete={async (file: HuskClipFile) => {
-      try {
-        await huskApi.deleteClip(active?.folder || '', file.path);
-        setFiles((current) => current.filter((item) => item.path !== file.path));
-        setPlayer(null);
-        onMessage(`Deleted ${file.name}.`);
-        onRescan();
-      } catch (error) { onMessage(error instanceof Error ? error.message : 'Could not delete clip.'); }
-    }} />}
+    {player && <ClipPlayer
+      key={player.path}
+      file={player}
+      files={files}
+      formatBytes={formatBytes}
+      onNavigate={setPlayer}
+      onClose={() => setPlayer(null)}
+      onOpenPath={onOpenPath}
+      onShowPath={onShowPath}
+      onFileCreated={() => {
+        if (modal) void refreshFiles(modal);
+      }}
+      onDelete={async (file: HuskClipFile) => {
+        try {
+          await huskApi.deleteClip(modal || '', file.path);
+          setFiles((current) => current.filter((item) => item.path !== file.path));
+          setPlayer(null);
+          onMessage(`Moved ${file.name} to the Recycle Bin.`);
+          onRescan();
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Could not delete clip.';
+          onMessage(message, 'error');
+          throw error;
+        }
+      }}
+    />}
   </>;
 }

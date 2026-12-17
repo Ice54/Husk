@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useRef } from 'react';
 import { CoverArt } from '@/components/cover-grid';
+import { useDialog } from '@/lib/use-dialog';
 
 export interface DetailInfo { label: string; value: string; onOpen?: () => void }
 export interface DetailRow {
@@ -12,6 +13,10 @@ export interface DetailRow {
   selected?: boolean;
   onToggle?: () => void;
   onOpen?: () => void;
+}
+
+function CheckMark() {
+  return <svg className="chk-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 6.5" /></svg>;
 }
 
 export function DetailsModal({ title, tag, art, info, rowsHeading, rows, rowsEmpty, canAddFolder, addFolderLabel, selected, onToggleSelected, onAddFolder, onClose }: {
@@ -29,30 +34,39 @@ export function DetailsModal({ title, tag, art, info, rowsHeading, rows, rowsEmp
   onAddFolder: () => void;
   onClose: () => void;
 }) {
-  useEffect(() => {
-    const handler = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
-    document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
-  }, [onClose]);
+  const ref = useRef<HTMLDivElement | null>(null);
+  useDialog(ref, onClose);
 
   return <div id="veil" className="on" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <div className="modal" role="dialog" aria-modal="true" aria-label={title}>
+    <div ref={ref} className="modal" role="dialog" aria-modal="true" aria-labelledby="details-modal-title">
       <div className="art"><CoverArt request={art} title={title} /></div>
       <div className="bd">
-        <h2>{title}</h2>
+        <h2 id="details-modal-title">{title}</h2>
         <div><span className="tag">{tag}</span></div>
         <div className="kv">{info.map((row) => <span key={row.label} className="kv-row" style={{ display: 'contents' }}>
           <span>{row.label}</span>
-          <span>{row.onOpen ? <a className="lnk" onClick={row.onOpen}>{row.value}</a> : row.value}</span>
+          <span>{row.onOpen ? <button type="button" className="lnk" onClick={row.onOpen}>{row.value}</button> : row.value}</span>
         </span>)}</div>
         <div className="scroll">
           <div className="sub">{rowsHeading}</div>
-          {rows.length === 0 ? <div className="hint" style={{ padding: '6px 12px' }}>{rowsEmpty}</div> : rows.map((row) => <div key={row.key} className={`sv ${row.onToggle || row.onOpen ? 'act' : ''}`}
-            onClick={() => { if (row.onToggle) row.onToggle(); else if (row.onOpen) row.onOpen(); }}>
-            {row.selected !== undefined && <span className={`chk ${row.selected ? 'on' : ''}`} aria-hidden="true">{row.selected ? '✓' : ''}</span>}
-            <div className="p"><b title={row.title}>{row.title}</b>{row.subtitle && <small>{row.subtitle}</small>}</div>
-            {row.size && <span className="z">{row.size}</span>}
-          </div>)}
+          {rows.length === 0 ? <div className="hint" style={{ padding: '6px 12px' }}>{rowsEmpty}</div> : rows.map((row) => {
+            const clickable = !!(row.onToggle || row.onOpen);
+            const content = <>
+              {row.selected !== undefined && <span className={`chk ${row.selected ? 'on' : ''}`} aria-hidden="true">{row.selected ? <CheckMark /> : null}</span>}
+              <div className="p"><b title={row.title}>{row.title}</b>{row.subtitle && <small>{row.subtitle}</small>}</div>
+              {row.size && <span className="z">{row.size}</span>}
+            </>;
+            if (!clickable) return <div key={row.key} className="sv">{content}</div>;
+            const toggle = row.onToggle;
+            return <button
+              key={row.key}
+              type="button"
+              className="sv act"
+              aria-pressed={row.selected !== undefined && toggle ? row.selected : undefined}
+              title={row.onOpen && !toggle ? `Open ${row.title}` : undefined}
+              onClick={() => { if (toggle) toggle(); else if (row.onOpen) row.onOpen(); }}
+            >{content}</button>;
+          })}
         </div>
         <div className="mf">
           {canAddFolder && <button type="button" className="button secondary small" onClick={onAddFolder}>+ {addFolderLabel}</button>}

@@ -7,6 +7,10 @@ export interface HuskToast {
   message: string;
 }
 
+function CloseGlyph() {
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>;
+}
+
 function formatWhen(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
@@ -34,7 +38,7 @@ export function NotificationsPanel({
       <div className="notifications-head-actions">
         <button type="button" className="button secondary small" onClick={onMarkAllRead} disabled={!entries.some((entry) => !entry.read)}>Mark all read</button>
         <button type="button" className="button secondary small" onClick={onClear} disabled={entries.length === 0}>Clear</button>
-        <button type="button" className="panel-close" aria-label="Close notifications" onClick={onClose}>✕</button>
+        <button type="button" className="panel-close" aria-label="Close notifications" onClick={onClose}><CloseGlyph /></button>
       </div>
     </div>
     {entries.length === 0
@@ -65,7 +69,7 @@ export function ToastStack({ toasts, onDismiss }: { toasts: HuskToast[]; onDismi
         {toast.title && <strong>{toast.title}</strong>}
         <span>{toast.message}</span>
       </div>
-      <button type="button" className="toast-close" aria-label="Dismiss" onClick={() => onDismiss(toast.id)}>✕</button>
+      <button type="button" className="toast-close" aria-label="Dismiss" onClick={() => onDismiss(toast.id)}><CloseGlyph /></button>
     </div>)}
   </div>;
 }

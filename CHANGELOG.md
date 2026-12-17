@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-17 (clip player polish, backup size fix, R-015 packaged verification)
+
+### Added
+- **Polished clip player/editor** in Library → Clips: accessible fixed-height dialog with focus trap, Escape close, and focus restore; SVG transport icons; keyboard shortcuts (Space/K play/pause, J/L seek, arrows ±5s, Shift+arrows ±1s, `,`/`.` frame step, I/O set in/out, X clear marks, P play selection, M mute, Home/End, Esc); custom scrubber timeline showing trim range and IN/OUT markers; play-selection stops at the OUT mark; richer metadata (resolution, duration, size, date, audio tracks); per-track audio mix with reset; previous/next clip navigation; inline delete confirmation (no native `confirm`, moves to Recycle Bin); last-export banner with `Show in folder` / `Open file`; refreshed file list after export; status-colored footer; accessible details modal and SVG check rows; transient/notification icons use SVG.
+
+### Fixed
+- **Custom-folder backups reported 0 B:** `backup.cjs` now records `manifest.gameSize` and save sizes from the bytes actually copied, so backup lists and manifests show real sizes, and the log no longer prints a misleading `(0 bytes)`.
+- **Dialog focus:** `useDialog` no longer steals focus from an already-focused element inside the dialog, so opening a video clip focuses the Play button instead of the header's previous-clip button.
+
+### Verified
+- `npm test` (85 passing, including backup byte-size assertions), `npm run typecheck`, and `npm run dist:installer` (fresh Next.js build + Inno Setup 7.1.1; portable and `Husk-Setup.exe` rebuilt).
+- Packaged-app CDP smokes: clip modal accessibility/keyboard/trim/export/delete/layouts; deep SHA-256 verification catching a corrupted byte while quick verification only checks sizes; sidebar active-job indicator during a real backup; real multi-version retention (Settings modes, keep 3 pruning, pin/unpin, current-version delete rejection); sanitized error-report preview, local save, and a real prefilled GitHub issue tab opened in Firefox. See `requests/WORK_LOG.md` W-015 for details and caveats.
+
 ## 2026-12-15 (UI/UX overhaul, backup versions + retention, version-aware restore, error reports)
 
 ### Added

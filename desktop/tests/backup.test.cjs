@@ -63,6 +63,8 @@ test('backupGames copies game and saves, then produces a verifiable manifest', a
   assert.equal(manifest.machine, 'TEST-PC');
   assert.equal(manifest.saves.length, 1);
   assert.equal(manifest.saves[0].label, 'Save folder');
+  assert.equal(manifest.saves[0].size, Buffer.byteLength('save'));
+  assert.equal(manifest.gameSize, Buffer.byteLength('binary') + Buffer.byteLength('data-data'));
   assert.equal(manifest.integrityComplete, true);
   assert.equal(manifest.integrityFileCount, 3);
   assert.ok(await fs.stat(path.join(root, '_about.txt')));
