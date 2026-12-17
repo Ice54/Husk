@@ -2,7 +2,7 @@
 
 This is the long-form record of how Husk got from a small C# WinForms app called GameVault to the Windows Electron/Next.js desktop app that exists today. It pulls together the owner's requests (`requests/REQUEST_LOG.md`), the agents' work log (`requests/WORK_LOG.md`), the changelog (`CHANGELOG.md`), and the git history into one readable narrative.
 
-- **Current state:** desktop-only (Electron + Next.js/React + local Node services), version `0.3.0`, last commit `5c79973` (2026-12-15).
+- **Current state:** desktop-only (Electron + Next.js/React + local Node services), version `0.3.0`, R-017 diagnostics bundle work committed 2026-12-17 (previous baseline `e73f783`, R-016).
 - **Legacy C# app status:** removed from the working tree in `5c79973`; the last complete C# version is in git history at `6b5b325`.
 - **History sources:** `git log`, `requests/REQUEST_LOG.md`, `requests/WORK_LOG.md`, `CHANGELOG.md` (all kept; this file is a synthesis, not a replacement).
 
@@ -22,8 +22,8 @@ This is the long-form record of how Husk got from a small C# WinForms app called
 | Legacy compatibility | Reads legacy `GameVault` backup folders/manifests and `%AppData%\GameVault` settings; manifests with UTF-8 BOM tolerated |
 | Packaging | `npm run dist:portable` and `npm run dist:installer` → `desktop/release/Husk-Setup.exe` + `desktop/release/portable` |
 | CI/release | `.github/workflows/build.yml` and `release.yml` build/test/package only the desktop target; `v*` tags publish installer + portable zip |
-| Tests | `npm test` — 85 passing, plus `npm run typecheck` and `npm run build` |
-| Local data | Caches/logs in `%AppData%\Husk`; no telemetry; network only for optional cover art and consent-based FFmpeg download |
+| Tests | `npm test` — 93 passing, plus `npm run typecheck` and `npm run build` |
+| Local data | Caches/logs/diagnostics zips in `%AppData%\Husk`; no telemetry; network only for optional cover art and consent-based FFmpeg download |
 
 ---
 
@@ -166,6 +166,10 @@ Owner request **R-012**: "is it ported like can we delte the c++ build or whatev
 
 - **R-016 / W-015:** polished the Library → Clips player/editor (accessible dialog with focus trap/Escape/focus restore, keyboard shortcuts including I/O marks and mute, custom trim-range timeline with IN/OUT markers, play-selection stop, richer metadata, per-track mix/reset, prev/next clip navigation, inline delete confirmation to Recycle Bin, last-export feedback with Show in folder / Open file, refreshed file list, details modal accessibility, SVG icons) and fixed backups reporting 0 B for Custom-folder games by recording manifest `gameSize` and save sizes from bytes actually copied. Verified the remaining R-015 items in the packaged app on a temp fixture: deep SHA-256 verify catches a single flipped byte that quick size verification passes; the sidebar active-job indicator appears during a real backup and clears after; real multi-version retention with keep=3 prunes the oldest after each successful backup, preserves pinned versions across backups, prunes them once unpinned, rejects deleting the current version, and persists Settings retention modes; the sanitized error-report dialog saves locally and its real Open GitHub issue button opens a prefilled `Ice54/Husk` issue tab in the default browser. Temp fixtures were cleaned and the real settings file was untouched.
 
+### 10. Diagnostics zip bundle and professional GitHub issue flow (2026-12-17)
+
+- **R-017 / W-016:** replaced the old report/plain-text GitHub issue flow with a concise, structured issue template plus a local sanitized diagnostics archive. `zip.cjs` is a dependency-free ZIP writer (CRC32 + deflate/store, UTF-8 names, rejects unsafe paths). `error-report.cjs` now builds `husk-diagnostics-YYYYMMDD-HHMMSS.zip` under `%AppData%\Husk\reports\` (with collision suffixes) containing `report.md`, optional sanitized `husk.log` (newest 1,000 lines / up to 256 KB, opt-in), `diagnostics.json`, `settings-summary.json` (safe prefs/schedule/retention/folder counts only), `README.txt`, and optional opt-in `screenshot.png` from `webContents.capturePage()`. Paths, usernames, destinations, keys, secrets, and library names are redacted from every entry and from the issue body/URL. The GitHub body is a professional template (What happened / Steps to reproduce / Expected / Actual / compact Environment table / Diagnostics attach note) with no inline log dump. The dialog previews that body, shows bundle entry chips and log line/byte counts, toggles logs and screenshot, copies issue text, saves the zip, exposes `Show bundle`, and `Open GitHub issue` auto-saves the zip first then opens the prefilled `Ice54/Husk` issue and reminds the user to drag the zip in (GitHub cannot attach files from a URL). Settings copy, READMEs, `API.md`, and `.github` issue/PR templates were updated. Verified with 93 unit tests, typecheck, `dist:installer`, and a packaged CDP smoke (dialog semantics/focus, preview without raw logs, logs/screenshot toggles, saved zip extracted with Windows `Expand-Archive` and all entries/redaction/PNG validated, clean clipboard copy, Escape focus restore, Open GitHub issue auto-save + browser launch, no console errors, cleanup, unchanged real settings hash). Not verified in the smoke: clicking `Show bundle` in Explorer, visual GitHub page/login render, and the manual Windows checklist items below.
+
 ---
 
 ## Architecture and design decisions (why things are the way they are)
@@ -192,8 +196,8 @@ Owner request **R-012**: "is it ported like can we delte the c++ build or whatev
     The newest version of each item stays at the legacy item root so older Husk/GameVault readers and Explorer browsing still work. Older versions live in `.husk-history\<versionId>` beside the item; failed or cancelled writes stage in `.husk-work\<versionId>` and never replace the current copy. Pruning only runs after a successful backup and never deletes the latest version, pinned versions, or the last remaining version.
 11. **Restore is planned and explicit.**
     Restore never runs blind: `planRestore` builds a dry-run plan (targets, conflicts, safety copies, blocked reasons) that the UI shows before execution. Restoring does not delete backup versions unless the user explicitly enables delete-after-restore, and cleanup skips pinned versions and failed components.
-12. **Error reports are local and opt-in.**
-    No telemetry or automatic upload. The report dialog shows a sanitized preview; the user copies it, saves it locally, or opens a prefilled GitHub issue in the browser and submits it themselves.
+12. **Error reports are local, sanitized, and opt-in.**
+    No telemetry or automatic upload. The report dialog previews a concise GitHub issue template without inline logs and builds a local sanitized diagnostics `.zip` (report, environment JSON, safe settings summary, optional log/screenshot, README). The user copies the issue text, saves the zip, and/or opens a prefilled GitHub issue and attaches the zip manually; nothing is uploaded automatically.
 
 ---
 
@@ -217,6 +221,7 @@ Owner request **R-012**: "is it ported like can we delte the c++ build or whatev
 | R-014 | Fix desktop UX problems; add schedule, notifications, preferences, updates, custom chrome, frontend/backend separation | Done | W-013 |
 | R-015 | UI/UX overhaul, backup versions/retention (user-configurable >3), version-aware restore, error reports, transient status cleanup | Done | W-014 |
 | R-016 | Clip editor/player polish + packaged verification of deep verify, job indicator, GitHub issue open, multi-version retention | Done | W-015 |
+| R-017 | Diagnostics zip bundle + professional GitHub issue report/flow + tests/docs | Done | W-016 |
 
 Notes on older entries:
 - W-004 in `WORK_LOG.md` was written by Claude observing an earlier unlogged slice; later entries (W-006+) cover the same files from the OpenCode side.
@@ -229,10 +234,10 @@ Notes on older entries:
 
 ### Verified (in this repo, as recorded)
 
-- **`npm test`:** 85 tests passing after R-015/R-016, covering settings migration, drives, backup discovery/verification, scanners (games/emulators/ROMs/clips), art cache keys, backup writing (including copied game/save byte sizes), restore for all four kinds, Steam/Epic restore details, backup version retention/pruning/pinning/keep-all/latest-only, restore planning/component selections/version overrides/conflicts/safety/cleanup, error-report sanitization/redaction/save/GitHub URL, scan cache, job control, media protocol, FFmpeg helpers, Windows admin relaunch/cancel/failure behavior, backup scheduler due calculations/overrides/persistence/Task Scheduler args, notification persistence, update version comparison/lookup, and frontend/backend boundary + IPC contract checks - all using disposable temp folders.
+- **`npm test`:** 93 tests passing after R-017, covering settings migration, drives, backup discovery/verification, scanners (games/emulators/ROMs/clips), art cache keys, backup writing (including copied game/save byte sizes), restore for all four kinds, Steam/Epic restore details, backup version retention/pruning/pinning/keep-all/latest-only, restore planning/component selections/version overrides/conflicts/safety/cleanup, error-report sanitization/redaction/bundle contents/save/collision/GitHub URL, ZIP writer CRC32/deflate/store/unsafe names, scan cache, job control, media protocol, FFmpeg helpers, Windows admin relaunch/cancel/failure behavior, backup scheduler due calculations/overrides/persistence/Task Scheduler args, notification persistence, update version comparison/lookup, and frontend/backend boundary + IPC contract checks - all using disposable temp folders.
 - **TypeScript/build:** `npm run typecheck` and `npm run build` pass.
 - **Packaging:** `npm run dist:portable` and `npm run dist:installer` pass; installer compiled with Inno Setup 7.1.1 and silently installed into a temp folder with expected files and no WebView2 DLLs.
-- **Packaged-app smoke tests (CDP):** Library rendering/groups/modal/selection, Clips page, Settings/Activity/Backup/Restore pages, and real clip playback with two audio tracks and per-track sliders; frame capture produced a PNG. R-016 added packaged verification of the clip modal/keyboard/trim export/frame save/inline delete, deep SHA-256 verification (detects a flipped byte that quick size verification passes), active-job sidebar indicator and cleanup, multi-version retention (keep 3 prune, pin/unpin, current-version protection, Settings modes), and sanitized error-report preview/save plus a real prefilled GitHub issue tab opened in Firefox.
+- **Packaged-app smoke tests (CDP):** Library rendering/groups/modal/selection, Clips page, Settings/Activity/Backup/Restore pages, and real clip playback with two audio tracks and per-track sliders; frame capture produced a PNG. R-016 added packaged verification of the clip modal/keyboard/trim export/frame save/inline delete, deep SHA-256 verification (detects a flipped byte that quick size verification passes), active-job sidebar indicator and cleanup, multi-version retention (keep 3 prune, pin/unpin, current-version protection, Settings modes), and sanitized error-report preview/save plus a real prefilled GitHub issue tab opened in Firefox. R-017 added packaged verification of the diagnostics zip dialog: accessible dialog/focus/Escape restore, concise issue preview with Environment table and no raw logs, logs/screenshot opt-in toggles, Save writing a zip whose entries were extracted with Windows `Expand-Archive` (valid PNG, sanitized log, safe diagnostics/settings JSON, README), clean clipboard copy, Open GitHub issue auto-saving a zip and invoking the default browser, zero console errors/exceptions, cleanup of temp zips/profile, and unchanged real settings hash.
 - **Real data validation:** backup + restore of an Epic game (Crashlands ~130 MB), mGBA (~107 MB), clip folder (Content Warning ~5.2 MB), a small GBA ROM, and a 5,611,009,601-byte Switch ROM (Super Mario Odyssey `.nsp`) to a custom folder with matching restored size and zero problems.
 
 ### Not verified yet
@@ -242,6 +247,7 @@ Notes on older entries:
 - Huge 13–99 GB game restores on real data (disk-constrained here; the 5–16 GB ROM path is proven).
 - Low-priority/resume behavior (`.gvpart`-style partial handling) for backup/restore.
 - All clip codecs and long-running backup/restore jobs on slow/NAS destinations.
+- Clicking diagnostics `Show bundle` in Explorer and visually checking the opened GitHub issue page/login (the packaged smoke verified the auto-save, notice, and browser launch).
 - **Code signing:** the installer/executable is unsigned and will trigger SmartScreen warnings until signed.
 
 ---
@@ -253,7 +259,8 @@ Notes on older entries:
 3. Real large-game (13–99 GB) restore validation.
 4. Resume/partial-file behavior and low-priority I/O for backup/restore are still open; pause/resume/cancel checkpoints exist.
 5. Additional reliability work: scan cache invalidation review, migration tests, disposable end-to-end comparison against recorded legacy layouts, inventory metadata-walk timing on large/slow NAS backups, real scheduled-task run verification on Windows, and a real-hardware retention run with many versions on a slow/NAS destination.
-6. Keep `README.md`, `CONTRIBUTING.md`, `CLAUDE.md`, `CHANGELOG.md`, and this history consistent with actual behavior.
+6. Remaining UI polish: replace the last `window.confirm` calls in `restore-view.tsx` with accessible in-app dialogs; expand the dark-only theme picker only if more themes are added; have the scanner report sizes for Custom-folder games in the Library (backups already record copied bytes). Visual check of diagnostics `Show bundle` in Explorer and the GitHub page/login after `Open GitHub issue` remains.
+7. Keep `README.md`, `CONTRIBUTING.md`, `CLAUDE.md`, `CHANGELOG.md`, and this history consistent with actual behavior.
 
 ---
 

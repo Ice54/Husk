@@ -12,11 +12,13 @@ labels: bug
 1.
 2.
 
+**Diagnostics bundle (recommended)**
+Generate one in Husk under **Settings → System → Preview problem report…**, then click **Save diagnostics .zip** (or **Open GitHub issue**). Drag the `husk-diagnostics-*.zip` file into this issue. Paths, usernames, and secrets are redacted before preview; nothing is uploaded automatically.
+
 **Details**
 - Husk version / commit:
 - Windows version:
 - Backup destination (local drive, USB, NAS, network share):
 - Launcher / emulator involved (Steam, Epic, Prism, Dolphin, ...):
 
-**Log**
-Settings > Log (also saved at `%AppData%\Husk\husk.log`). Paste the relevant lines.
+**Screenshots / extra notes**

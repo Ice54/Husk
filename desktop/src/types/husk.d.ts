@@ -244,17 +244,32 @@ declare global {
     keep: number;
   }
 
+  interface HuskErrorReportBundleInfo {
+    filename: string;
+    entries: string[];
+    logLines: number;
+    logBytes: number;
+  }
+
   interface HuskErrorReport {
     report: string;
+    issueBody: string;
     title: string;
     githubUrl: string;
     includeLogs: boolean;
+    includeScreenshot: boolean;
+    bundle: HuskErrorReportBundleInfo;
   }
 
   interface HuskSavedErrorReport {
     ok: boolean;
     path: string;
     directory: string;
+    filename: string;
+    entries: string[];
+    logLines: number;
+    logBytes: number;
+    issueBody: string;
     report: string;
   }
 
@@ -558,8 +573,8 @@ declare global {
       clearNotifications(): Promise<HuskNotification[]>;
       updatePreferences(patch: Partial<HuskPreferences>): Promise<HuskSettings>;
       updateRetention(patch: Partial<HuskRetention>): Promise<HuskSettings>;
-      previewErrorReport(payload?: { includeLogs?: boolean }): Promise<HuskErrorReport>;
-      saveErrorReport(payload?: { includeLogs?: boolean }): Promise<HuskSavedErrorReport>;
+      previewErrorReport(payload?: { includeLogs?: boolean; includeScreenshot?: boolean }): Promise<HuskErrorReport>;
+      saveErrorReport(payload?: { includeLogs?: boolean; includeScreenshot?: boolean }): Promise<HuskSavedErrorReport>;
       openErrorReportIssue(payload: { title: string; body: string }): Promise<boolean>;
       getScheduleInfo(): Promise<HuskScheduleInfo>;
       saveSchedule(schedule: Partial<HuskSchedule>): Promise<{ schedule: HuskSchedule; state: HuskScheduleState; task: { ok: boolean; error: string } }>;

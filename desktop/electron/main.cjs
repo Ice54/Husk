@@ -16,7 +16,7 @@ const { createScanCache } = require('./services/scan-cache.cjs');
 const { backupGames } = require('./services/backup.cjs');
 const { readBackupDetail, restoreBackups, planRestore } = require('./services/restore.cjs');
 const { defaultRetention, sanitizeRetention, listItemVersions, setVersionPinned, deleteVersion, isHistoryVersion } = require('./services/retention.cjs');
-const { buildReport, githubIssueUrl, saveReport, sanitizeText } = require('./services/error-report.cjs');
+const { buildErrorBundle, githubIssueUrl, saveErrorBundle, sanitizeText, readLogTail } = require('./services/error-report.cjs');
 const { createMediaHandler, createMediaAllowlist, mediaUrl } = require('./services/media.cjs');
 const { findFfmpeg, prepareAudioMix, prepareAudioTracks, downloadFfmpeg, exportTrim, saveFrame } = require('./services/ffmpeg.cjs');
 const { createJobControl } = require('./services/job-control.cjs');
@@ -594,20 +594,32 @@ async function migrateLegacyAppData() {
   }
 }
 
-async function buildErrorReportPayload(payload) {
+async function buildErrorReportBundle(payload) {
   const input = payload && typeof payload === 'object' ? payload : {};
   const saved = await settings.load();
   const admin = await isElevated();
   const ffmpeg = findFfmpeg({ appDir: path.dirname(app.getPath('exe')), appData: app.getPath('appData') });
   const includeLogs = input.includeLogs !== false;
-  const title = 'Problem report from Husk';
-  const report = buildReport({
+  const includeScreenshot = input.includeScreenshot === true;
+  let logLines = await readLogTail(appLog.filePath());
+  if (!logLines.length) logLines = appLog.tail(1000);
+  let screenshot = null;
+  if (includeScreenshot && mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      const image = await mainWindow.webContents.capturePage();
+      if (image && !image.isEmpty()) screenshot = image.toPNG();
+    } catch { /* screenshot is optional */ }
+  }
+  return buildErrorBundle({
     appName: app.getName(),
     appVersion: app.getVersion(),
     electronVersion: process.versions.electron,
+    chromeVersion: process.versions.chrome,
+    nodeVersion: process.versions.node,
     platform: process.platform,
     arch: process.arch,
     release: os.release(),
+    locale: app.getLocale ? app.getLocale() : '',
     packaged: app.isPackaged,
     admin,
     ffmpegFound: !!ffmpeg,
@@ -616,14 +628,35 @@ async function buildErrorReportPayload(payload) {
     retention: saved.retention,
     taskOk: lastTaskResult.ok,
     deepVerify: saved.preferences ? saved.preferences.backupDeepVerify === true : false,
-    logLines: appLog.tail(120),
+    preferences: saved.preferences || {},
+    folders: saved.folders || {},
+    logLines,
     includeLogs,
+    includeScreenshot,
+    screenshot,
     username: process.env.USERNAME,
     profile: app.getPath('home'),
     appData: app.getPath('appData'),
     secrets: saved.gridKey ? [saved.gridKey] : [],
   });
-  return { report, title, githubUrl: githubIssueUrl(report, title), includeLogs };
+}
+
+async function buildErrorReportPayload(payload) {
+  const bundle = await buildErrorReportBundle(payload);
+  return {
+    report: bundle.report,
+    issueBody: bundle.issueBody,
+    title: bundle.title,
+    githubUrl: bundle.githubUrl,
+    includeLogs: bundle.includeLogs,
+    includeScreenshot: bundle.includeScreenshot,
+    bundle: {
+      filename: bundle.filename,
+      entries: bundle.entries,
+      logLines: bundle.logLines,
+      logBytes: bundle.logBytes,
+    },
+  };
 }
 
 function registerIpc() {
@@ -725,9 +758,9 @@ function registerIpc() {
 
   ipcMain.handle('husk:errorReport:save', async (event, payload) => {
     assertMainWindow(event);
-    const built = await buildErrorReportPayload(payload);
-    const saved = await saveReport(app.getPath('appData'), built.report);
-    logLine(`Saved problem report locally: ${saved.path}`);
+    const built = await buildErrorReportBundle(payload);
+    const saved = await saveErrorBundle(app.getPath('appData'), built);
+    logLine(`Saved diagnostics bundle locally: ${saved.path}`);
     return saved;
   });
 

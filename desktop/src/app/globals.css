@@ -1301,7 +1301,29 @@ button.lnk { padding: 0; border: 0; background: transparent; font: inherit; text
   overflow: auto;
 }
 .report-preview.loading { display: grid; place-items: center; color: var(--dim); }
+.report-toggles { display: flex; flex-direction: column; gap: 6px; flex: 1 1 280px; min-width: 240px; }
+.report-toggles .inline-check { font-size: 11.5px; }
+.report-bundle {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.02);
+}
+.report-bundle-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
+.bundle-entries { display: flex; flex-wrap: wrap; gap: 5px; }
+.bundle-chip {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: #121411;
+  color: var(--muted);
+  font: 10.5px var(--mono);
+}
 .report-dialog .dialog-actions .sp { flex: 1; }
+.report-dialog .dialog-actions { flex-wrap: wrap; }
 
 /* -------------------------------------------------------- notifications */
 .notifications-panel {

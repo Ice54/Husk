@@ -574,7 +574,7 @@ export function SettingsView({
       </div>
 
       <div className="card settings-card">
-        <div className="section-head"><div><h2>Problem report</h2><p className="muted">Build a local report with app details and recent logs. Paths, usernames, and secrets are redacted before preview. Nothing is uploaded automatically; copy it, save it under AppData\Husk\reports, or open a prefilled GitHub issue.</p></div></div>
+        <div className="section-head"><div><h2>Problem report</h2><p className="muted">Build a concise GitHub issue and a local sanitized diagnostics zip (report, environment details, safe settings summary, optional sanitized log and screenshot). Paths, usernames, destinations, keys, and secrets are redacted. Nothing is uploaded automatically; save the zip under AppData\Husk\reports, open a prefilled GitHub issue, and drag the zip into the issue.</p></div></div>
         <div className="schedule-actions">
           <button type="button" className="button secondary" onClick={() => setReportOpen(true)}>Preview problem report…</button>
         </div>

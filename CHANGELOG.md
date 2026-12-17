@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-17 (diagnostics zip bundle and professional GitHub issue report)
+
+### Added
+- **Local diagnostics zip bundle:** the problem-report dialog now builds `husk-diagnostics-YYYYMMDD-HHMMSS.zip` under `%AppData%\Husk\reports\` (with `-2`, `-3`, ... suffixes on collision). The archive contains `report.md` (structured template + environment summary), optional sanitized `husk.log` (opt-in, newest 1,000 lines / up to 256 KB), `diagnostics.json` (app/Electron/Chromium/Node versions, OS/arch/locale, admin/packaged, FFmpeg, schedule/retention summary; no paths or library names), `settings-summary.json` (safe settings subset, folder counts only), `README.txt` (what is inside and how to attach it), and optional opt-in `screenshot.png` captured with `webContents.capturePage()`. Implemented with a dependency-free ZIP writer (`zip.cjs`, CRC32 + deflate).
+- **Professional issue flow in the dialog:** preview is a concise GitHub issue template (What happened / Steps to reproduce / Expected behavior / Actual behavior / compact Environment table / Diagnostics note) with no inline log dump; bundle summary chips show entries and log line/byte counts. Actions: `Copy issue text`, `Save diagnostics .zip`, `Show bundle` after saving, and `Open GitHub issue` which saves the zip first, opens the prefilled issue, and reminds the user to drag the zip into the issue (GitHub cannot attach files from a URL). Settings card copy, `README.md`, `desktop/README.md`, `.github/ISSUE_TEMPLATE/bug_report.md`, and `.github/PULL_REQUEST_TEMPLATE.md` were updated.
+
+### Changed
+- **Error-report contract:** `previewErrorReport` returns `{ report, issueBody, title, githubUrl, includeLogs, includeScreenshot, bundle: { filename, entries, logLines, logBytes } }`; `saveErrorReport` writes the zip and returns `{ ok, path, directory, filename, entries, logLines, logBytes, issueBody, report }`; `API.md`, preload, `husk.d.ts`, and `husk-api.ts` stay in sync. Logs are read from the tail of the real `husk.log` and sanitized (paths, usernames, destinations, keys, secrets) across every bundle entry and the issue body.
+- **Privacy:** nothing is uploaded automatically; reports stay local and are sanitized before preview, and the user attaches the zip manually on GitHub.
+
+### Verified
+- `npm test` (93 passing; new `zip.test.cjs` checks signatures, deflate/store, CRC32, UTF-8 names, unsafe names; expanded `error-report.test.cjs` checks bundle entries, redaction in every file, no log dump in issue body/URL, log caps, settings/diagnostics safety, save/collision behavior).
+- `npm run typecheck` and `npm run dist:installer` (fresh Next.js build + Inno Setup 7.1.1; portable folder and `Husk-Setup.exe` rebuilt 2026-12-17).
+- Packaged-app CDP smoke on `desktop/release/portable/Husk.exe` with a temp profile: dialog semantics/focus, concise preview with Environment table and no logs/secrets, logs off/on and opt-in screenshot previews, Save wrote one zip whose contents were extracted with Windows `Expand-Archive` (5 text files + real PNG, sanitized log, valid diagnostics/settings JSON, README attach steps), clipboard copy notice + clean clipboard text, Escape closes and restores focus to the trigger, and `Open GitHub issue` auto-saved a second zip, showed its path/Show bundle, and launched the default browser. No console errors or exceptions; temp zips/profile removed; real `%AppData%\Roaming\Husk\settings.json` hash unchanged. Not verified in this smoke: clicking `Show bundle` in Explorer, visual rendering of the GitHub page/login, and the manual Windows checklist (clean install/uninstall/upgrade, UAC restart, real Task Scheduler run, huge/slow-destination runs, code signing).
+
 ## 2026-12-17 (clip player polish, backup size fix, R-015 packaged verification)
 
 ### Added

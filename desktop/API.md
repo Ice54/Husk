@@ -102,9 +102,9 @@ Notifications are persisted locally so scheduled/headless runs can record events
 
 | Method | Request | Returns |
 | --- | --- | --- |
-| `previewErrorReport(payload?)` | optional `{ includeLogs?: boolean }` (default true) | `HuskErrorReport`: `{ report, title, githubUrl, includeLogs }`. Builds a sanitized local report (app/OS/arch/admin/FFmpeg/schedule summary and optional recent logs). Paths, usernames, and secret-like values are redacted before returning. Nothing is uploaded or sent. |
-| `saveErrorReport(payload?)` | optional `{ includeLogs?: boolean }` | `HuskSavedErrorReport`: `{ ok, path, directory, report }`. Saves the sanitized report under `%AppData%\Husk\reports\`. |
-| `openErrorReportIssue({ title, body })` | issue title + sanitized report body | `boolean`; opens a prefilled new-issue page for `Ice54/Husk` in the default browser. The user still reviews and submits it on GitHub. |
+| `previewErrorReport(payload?)` | optional `{ includeLogs?: boolean; includeScreenshot?: boolean }` (logs default true, screenshot default false) | `HuskErrorReport`: `{ report, issueBody, title, githubUrl, includeLogs, includeScreenshot, bundle: { filename, entries, logLines, logBytes } }`. Builds a concise structured GitHub issue body plus the metadata for a local diagnostics bundle: `report.md`, sanitized `husk.log` (opt-in, up to 1,000 lines / 256 KB), `diagnostics.json`, `settings-summary.json`, `README.txt`, and optional `screenshot.png`. Paths, usernames, library names, destinations, keys, and secret-like values are redacted before returning. Nothing is uploaded or sent. |
+| `saveErrorReport(payload?)` | optional `{ includeLogs?: boolean; includeScreenshot?: boolean }` | `HuskSavedErrorReport`: `{ ok, path, directory, filename, entries, logLines, logBytes, issueBody, report }`. Writes a `husk-diagnostics-YYYYMMDD-HHMMSS.zip` bundle under `%AppData%\Husk\reports\` (adds `-2`, `-3`, … if needed). GitHub cannot attach files from a URL, so the user drags this zip into the issue. |
+| `openErrorReportIssue({ title, body })` | issue title + structured issue body (no inline log dump) | `boolean`; opens a prefilled new-issue page for `Ice54/Husk` in the default browser. The dialog saves the diagnostics bundle before calling this. The user still reviews, attaches the zip, and submits the issue on GitHub. |
 
 ### Automatic backup schedule
 
@@ -157,7 +157,7 @@ On launch, if `preferences.autoCheckUpdates` is true, main silently checks after
 - `seen-library.json` — previous library item keys used to detect new games/emulators/ROMs/clips.
 - `scan-cache.json.gz` — gzip scan cache.
 - `husk.log` — activity log.
-- `reports\` — sanitized error reports saved by the user from the preview dialog (opt-in; never uploaded automatically).
+- `reports\` — sanitized `husk-diagnostics-*.zip` bundles saved by the user from the problem-report dialog (opt-in; never uploaded automatically; attach manually on GitHub).
 - FFmpeg and clip audio cache under the Husk app data directory.
 
 Backups themselves remain plain folders on the chosen destination using the legacy `Husk\PC Games|Emulators|ROMs|Clips\...` layout and manifests; legacy GameVault backups are still readable. Each item's current version lives at the item root for legacy compatibility; older dated versions live under `.husk-history\<versionId>` beside it, and in-progress copies are staged under `.husk-work\<versionId>` until promoted.
