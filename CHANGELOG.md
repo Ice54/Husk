@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-17 (diagnostics smoke-test hygiene)
+
+### Changed
+- **Browser-free smoke hook:** `HUSK_SMOKE_OPEN_EXTERNAL_LOG=<file>` makes `openErrorReportIssue` append the prefilled GitHub URL as a JSON line instead of calling `shell.openExternal`; normal runs are unchanged. Documented in `desktop/README.md`.
+- **Smoke cleanup:** the packaged diagnostics smoke now records and verifies the exact issue URL/body (one template copy, matches the preview, no logs/username), restores the previous clipboard in cleanup, and leaves no report zips/profile behind. Closed stray GitHub test issue #1 (`Problem report from Husk`) opened during earlier verification.
+
+### Verified
+- `node --check`, `npm test` (93 passing), `npm run typecheck`, `npm run dist:installer` (portable + installer rebuilt 2026-12-17 12:56), and a packaged CDP smoke with `HUSK_SMOKE_OPEN_EXTERNAL_LOG` set: all 11 checks passed, exactly one external URL recorded with title/body matching the preview, no browser window opened, clipboard restored to its previous empty state (verified after smoke), no new report zips or temp dirs left, real settings hash unchanged, zero console errors/exceptions. GitHub issue #1 confirmed closed.
+
 ## 2026-12-17 (diagnostics zip bundle and professional GitHub issue report)
 
 ### Added

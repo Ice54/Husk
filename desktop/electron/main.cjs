@@ -82,6 +82,17 @@ function logLine(message) {
   return line;
 }
 
+// Packaged smoke tests can set this env var to record external URLs without
+// launching the user's browser. Normal runs always call shell.openExternal.
+async function openExternalUrl(url) {
+  const testLog = String(process.env.HUSK_SMOKE_OPEN_EXTERNAL_LOG || '').trim();
+  if (testLog) {
+    await fs.appendFile(testLog, `${JSON.stringify({ url })}\n`, 'utf8');
+    return;
+  }
+  await shell.openExternal(url);
+}
+
 async function notify(payload) {
   const entry = await notifications.add(payload);
   if (!headlessScheduled) sendEvent({ event: 'notification', notification: entry });
@@ -769,7 +780,7 @@ function registerIpc() {
     const title = text(payload && payload.title, 140) || 'Problem report from Husk';
     const body = sanitizeText(text(payload && payload.body, 7000));
     const url = githubIssueUrl(body, title);
-    await shell.openExternal(url);
+    await openExternalUrl(url);
     return true;
   });
 

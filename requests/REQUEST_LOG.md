@@ -168,3 +168,11 @@ How it is used:
 - Files touched (lock): `desktop/electron/services/{zip,error-report}.cjs`, `desktop/electron/main.cjs`, `desktop/src/components/error-report-dialog.tsx`, `desktop/src/types/husk.d.ts`, `desktop/src/lib/husk-api.ts`, `desktop/src/app/globals.css`, `desktop/tests/{zip,error-report}.test.cjs`, `desktop/API.md`, `.github/ISSUE_TEMPLATE/bug_report.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `CHANGELOG.md`, `HISTORY.md`, `requests/REQUEST_LOG.md`, `requests/WORK_LOG.md`
 - What changed: in progress.
 - Verified how / not verified: pending.
+
+### R-018 - Diagnostics smoke-test hygiene and stray test issue cleanup
+- Date: 2026-12-17
+- Area: verification/main process test hook, cleanup
+- Request (Ice's words): "mb this is the 3 issue report u opened" then "do what you wanted to change" (clean up stray GitHub test issue #1, stop packaged smoke tests from opening real browser tabs, and restore the clipboard after smoke runs).
+- Status: Done
+- Agreed plan: close GitHub issue #1 as a test report; add a test-only env guard so packed-app smoke runs record the prefilled issue URL instead of calling `shell.openExternal`; make the packaged smoke verify the recorded URL/body and restore the previous clipboard; rebuild and re-run the smoke without opening browser tabs or leaving reports/profile/clipboard residue.
+- Result / files changed: closed GitHub issue #1 as an old-format test report; added the `HUSK_SMOKE_OPEN_EXTERNAL_LOG` guard in `desktop/electron/main.cjs` and documented it in `desktop/README.md`; updated the temp smoke script to verify the recorded GitHub URL/title/label/body against the preview and restore the prior clipboard in cleanup; updated CHANGELOG/HISTORY. Verified with `npm test` (93 passing), `npm run typecheck`, `npm run dist:installer`, and the packaged CDP smoke (11 checks, one recorded URL matching preview, no browser launch, clipboard restored empty, zips/profile/temp log cleaned, settings hash unchanged, zero console errors). See W-017 in `WORK_LOG.md`.
