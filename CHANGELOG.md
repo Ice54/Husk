@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-24 (Clips viewer redesign, right-side edit dock, instant timeline jump)
+
+### Added
+- **Reference-style Clips viewer:** Library → Clips now opens a dark overlay-style viewer with a compact header (folder title, filename, item/clip metadata, resolution/size, close button), a full-width stage with a large translucent centre Play/Pause button while paused and circular previous/next arrows at the stage edges, and a single-row bottom dock (play, timeline, time, speaker + compact master volume slider, **Edit**, Show in folder, Delete). The viewer caps at 1760×1000 and fills a 1920×1080 window at 100% scaling.
+- **Right-side editing inspector dock:** the **Edit** button toggles a collapsible right-side dock (closed by default) with Trim (Set IN/OUT, IN/OUT readout, selection range, Play selection, Clear), Audio (master + per-track levels, per-track mixing toggle/reset), Playback (speed 0.25×–2×, frame step), Export (Precise cut re-encode checkbox, Export trim, Save frame, FFmpeg status/download, saved-result card with Show in folder / Open file), and shortcut notes. It scrolls internally, stays docked at wide sizes, and becomes a right slide-over with scrim on narrower windows.
+- **Audio mixer popover:** left-clicking the speaker icon mutes/unmutes; right-clicking it (or Shift+F10 / ContextMenu) opens an in-player audio mixer popover with master and per-track sliders, per-track audio-levels toggle, Reset, and FFmpeg status/download. The native context menu is suppressed; popovers are clamped inside the player and reposition on resize.
+
+### Changed
+- **Instant timeline seek:** clicking or dragging the timeline hard-jumps playhead, fill, knob and time to the pointer position with no easing/glide or catch-up animation; dragging scrubs while captured and playback continues from the new point when playing.
+- **Mixed video/photo navigation:** the side arrows (and PageUp/PageDown, or arrow keys for images) move through videos and photos in the clip folder with wrap-around. Image mode reuses the header/stage/arrows and shows only Show in folder and Delete.
+- **Delete confirmation:** Delete opens an in-player confirmation popover with Cancel focused; nested Escape closes the mixer/delete popover first, then the inspector, then the player. Closing the inspector restores focus to Edit.
+- **Responsive viewer:** container-query breakpoints shrink gutters and slider width (≤1400px), hide the spec/inline master slider, make Edit icon-only and turn the inspector into a scrimmed slide-over (≤1099px), condense the header and split the dock into two rows (≤840px), compact heights (≤600px), and use a full-window viewer on ≤720px viewports.
+- `useDialog` accepts an optional `onEscape` callback so nested layers can consume Escape before the dialog closes. No backend or IPC changes.
+
+### Verified
+- `npm test` (93 passing, including renderer-boundary and IPC contract tests), `npm run typecheck`, `npm run build`, and `npm run dist:installer` (fresh Next.js build + Inno Setup 7.1.1; `desktop/release/portable` and `Husk-Setup.exe` rebuilt 2026-12-24).
+- Packaged-app CDP smoke on the portable build with an isolated temp profile and clip fixture: 103/103 checks passed (viewer/dialog structure and 1760×1000 sizing at 1920×1080, centre overlay, side arrows, single-row dock, instant timeline click/drag seek with 0s transitions and playback continuing while playing, speaker mute/unmute, mixer popover via right-click/ContextMenu/Shift+F10 with prevented native menu and working master/per-track sliders, nested Escape order, right inspector sections and trim/speed/frame-step controls, mixed video/image navigation with wrap and image keyboard nav, delete popover focus/Cancel, responsive matrix at 1920×1080, 1536×864@125%, 1366×768, 1280×720@150%, 1024×700, 800×600 and 640×480 with no overflow/clipping and popovers clamped inside the player/viewport, zero console errors/exceptions, real settings hash unchanged). Not verified in this smoke: FFmpeg trim/frame export clicks inside the new inspector (IPC untouched; R-016 verified exports), Show in folder/Open file clicks, and real multi-monitor DPI changes beyond CDP emulation.
+
 ## 2026-12-17 (diagnostics smoke-test hygiene)
 
 ### Changed

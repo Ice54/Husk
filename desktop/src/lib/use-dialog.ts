@@ -4,9 +4,13 @@ import { useEffect, useRef, type RefObject } from 'react';
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-export function useDialog<T extends HTMLElement>(ref: RefObject<T | null>, onClose: () => void) {
+// `onEscape` lets a dialog dismiss its own nested layers (popovers, drawers)
+// first. Returning true means "handled", so the dialog stays open.
+export function useDialog<T extends HTMLElement>(ref: RefObject<T | null>, onClose: () => void, onEscape?: () => boolean | void) {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const escapeRef = useRef(onEscape);
+  escapeRef.current = onEscape;
   useEffect(() => {
     const node = ref.current;
     if (!node) return undefined;
@@ -20,6 +24,7 @@ export function useDialog<T extends HTMLElement>(ref: RefObject<T | null>, onClo
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
+        if (escapeRef.current?.()) return;
         closeRef.current();
         return;
       }

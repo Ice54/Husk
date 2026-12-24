@@ -1,10 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { clipMediaUrl, huskApi } from '@/lib/husk-api';
 import { useDialog } from '@/lib/use-dialog';
 
 type StatusKind = 'info' | 'good' | 'error';
+type PopoverPosition = { left: number; top: number };
 
 function formatTime(value: number) {
   if (!Number.isFinite(value) || value < 0) return '00:00.0';
@@ -12,6 +13,14 @@ function formatTime(value: number) {
   const minutes = Math.floor(tenths / 600);
   const seconds = ((tenths % 600) / 10).toFixed(1).padStart(4, '0');
   return `${String(minutes).padStart(2, '0')}:${seconds}`;
+}
+
+function formatClock(value: number) {
+  if (!Number.isFinite(value) || value < 0) return '00:00';
+  const total = Math.floor(value);
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
 function formatWhen(value: string) {
@@ -30,20 +39,21 @@ function fallbackFormatBytes(value: number) {
   return `${size >= 10 ? size.toFixed(0) : size.toFixed(1)} ${units[unit]}`;
 }
 
+function samePosition(current: PopoverPosition | null, next: PopoverPosition) {
+  return !!current && Math.abs(current.left - next.left) < 0.5 && Math.abs(current.top - next.top) < 0.5;
+}
+
+function folderLabel(filePath: string) {
+  const parts = filePath.split(/[\\/]+/).filter(Boolean);
+  return parts.length >= 2 ? parts[parts.length - 2] || '' : '';
+}
+
 function PlayIcon() {
-  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5Z" /></svg>;
+  return <svg viewBox="0 0 24 24" className="clip-glyph-solid" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5Z" /></svg>;
 }
 
 function PauseIcon() {
-  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5.5v13M15.5 5.5v13" /></svg>;
-}
-
-function SkipBackIcon() {
-  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6v12" /><path d="M18 6 9 12l9 6Z" /></svg>;
-}
-
-function SkipForwardIcon() {
-  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6v12" /><path d="m6 6 9 6-9 6Z" /></svg>;
+  return <svg viewBox="0 0 24 24" className="clip-glyph-solid" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>;
 }
 
 function FrameIcon({ direction }: { direction: 'back' | 'forward' }) {
@@ -62,6 +72,96 @@ function CloseIcon() {
   return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>;
 }
 
+function EditIcon() {
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 4.2-1 10.8-10.8a2 2 0 0 0-2.8-2.8L5.4 16.2 4 20Z" /><path d="m13.8 6.8 3.4 3.4" /></svg>;
+}
+
+function FolderIcon() {
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z" /></svg>;
+}
+
+function TrashIcon() {
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M9.5 7V4.8h5V7M7 7l.8 12.2h8.4L17 7M10.2 10.5v5.2M13.8 10.5v5.2" /></svg>;
+}
+
+function FilmIcon() {
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2" /><path d="M7.5 5v14M16.5 5v14M3.5 9.5h4M3.5 14.5h4M16.5 9.5h4M16.5 14.5h4" /></svg>;
+}
+
+function ImageIcon() {
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2" /><circle cx="9" cy="10" r="1.5" /><path d="m5 17 4.5-4.2 3.2 2.8 2.4-2.1 3.9 3.5" /></svg>;
+}
+
+function AudioLevels({
+  audio,
+  audioBusy,
+  muted,
+  masterVolume,
+  onMasterVolume,
+  onToggleMute,
+  useTracks,
+  onUseTracks,
+  trackVolumes,
+  onTrackVolume,
+  onResetLevels,
+  downloading,
+  onDownloadFfmpeg,
+}: {
+  audio: HuskClipAudio | null;
+  audioBusy: boolean;
+  muted: boolean;
+  masterVolume: number;
+  onMasterVolume: (value: number) => void;
+  onToggleMute: () => void;
+  useTracks: boolean;
+  onUseTracks: (value: boolean) => void;
+  trackVolumes: number[];
+  onTrackVolume: (index: number, value: number) => void;
+  onResetLevels: () => void;
+  downloading: boolean;
+  onDownloadFfmpeg: () => void;
+}) {
+  const tracks = audio?.tracks || [];
+  const canMixTracks = tracks.length > 1;
+  const hasFfmpeg = audio?.ffmpeg === true;
+  return <div className="clip-audio-panel">
+    <div className="clip-slider-row">
+      <button type="button" className="clip-mini-icon" onClick={onToggleMute} title={muted ? 'Unmute (M)' : 'Mute (M)'} aria-label={muted ? 'Unmute' : 'Mute'}><VolumeIcon muted={muted} /></button>
+      <span className="clip-slider-label">Master</span>
+      <input type="range" min={0} max={1} step={0.01} value={masterVolume} aria-label="Master volume" onChange={(event) => onMasterVolume(Number(event.target.value))} />
+      <b>{Math.round(masterVolume * 100)}%</b>
+    </div>
+
+    {audioBusy && <div className="clip-panel-note"><span className="spinner" aria-hidden="true" /> Checking audio tracks...</div>}
+
+    {!audioBusy && canMixTracks && <>
+      <div className="clip-audio-head">
+        <label className="clip-track-toggle"><input type="checkbox" checked={useTracks} onChange={(event) => onUseTracks(event.target.checked)} /> Per-track audio levels</label>
+        <button type="button" className="button ghost small" onClick={onResetLevels}>Reset</button>
+      </div>
+      {useTracks && <div className="clip-track-list">
+        {tracks.map((track, index) => <label key={track.url} className="clip-track-row">
+          <span title={track.kind === 'embedded' ? 'Embedded audio track' : 'Sidecar audio file'}>{track.label}</span>
+          <input type="range" min={0} max={1} step={0.01} value={trackVolumes[index] ?? 1} aria-label={`${track.label} volume`}
+            onChange={(event) => onTrackVolume(index, Number(event.target.value))} />
+          <b>{Math.round((trackVolumes[index] ?? 1) * 100)}%</b>
+        </label>)}
+      </div>}
+    </>}
+
+    {!audioBusy && !canMixTracks && audio && !audio.ok && audio.error && <div className="clip-panel-note kind-error">{audio.error}</div>}
+
+    {!audioBusy && !canMixTracks && audio && audio.ok && !hasFfmpeg && audio.trackCount > 1 && <>
+      <div className="clip-panel-note">{audio.trackCount} audio tracks found. Download FFmpeg to split and mix them.</div>
+      <button type="button" className="button secondary small" onClick={onDownloadFfmpeg} disabled={downloading}>{downloading ? 'Downloading...' : 'Download FFmpeg (80 MB)'}</button>
+    </>}
+
+    {!audioBusy && !canMixTracks && audio && audio.ok && hasFfmpeg && <div className="clip-panel-note">{audio.trackCount > 1 ? `${audio.trackCount} tracks found, but they could not be split.` : 'This clip uses its main audio track.'}</div>}
+
+    {!audioBusy && !audio && <div className="clip-panel-note">Preparing audio...</div>}
+  </div>;
+}
+
 export function ClipPlayer({ file, files, formatBytes, onNavigate, onClose, onShowPath, onOpenPath, onDelete, onFileCreated }: {
   file: HuskClipFile;
   files?: HuskClipFile[];
@@ -74,12 +174,17 @@ export function ClipPlayer({ file, files, formatBytes, onNavigate, onClose, onSh
   onFileCreated?: (path: string) => void;
 }) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  useDialog(dialogRef, onClose);
-
   const videoRef = useRef<HTMLVideoElement>(null);
   const playRef = useRef<HTMLButtonElement | null>(null);
+  const speakerRef = useRef<HTMLButtonElement | null>(null);
+  const editRef = useRef<HTMLButtonElement | null>(null);
+  const trashRef = useRef<HTMLButtonElement | null>(null);
+  const mixerRef = useRef<HTMLDivElement | null>(null);
+  const deleteRef = useRef<HTMLDivElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
   const trackRefs = useRef<Array<HTMLAudioElement | null>>([]);
   const stopAtRef = useRef<number | null>(null);
+  const scrubbingRef = useRef(false);
   const audioRequest = useRef(0);
 
   const [position, setPosition] = useState(0);
@@ -99,10 +204,32 @@ export function ClipPlayer({ file, files, formatBytes, onNavigate, onClose, onSh
   const [downloading, setDownloading] = useState(false);
   const [lastExport, setLastExport] = useState<{ path: string; mode: 'trim' | 'frame' } | null>(null);
   const [deleteArmed, setDeleteArmed] = useState(false);
+  const [deleteStyle, setDeleteStyle] = useState<PopoverPosition | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [mixerOpen, setMixerOpen] = useState(false);
+  const [mixerStyle, setMixerStyle] = useState<PopoverPosition | null>(null);
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null);
   const [status, setStatus] = useState('');
   const [statusKind, setStatusKind] = useState<StatusKind>('info');
+
+  useDialog(dialogRef, onClose, () => {
+    if (mixerOpen) {
+      setMixerOpen(false);
+      speakerRef.current?.focus();
+      return true;
+    }
+    if (deleteArmed) {
+      setDeleteArmed(false);
+      trashRef.current?.focus();
+      return true;
+    }
+    if (editing) {
+      closeEditor();
+      return true;
+    }
+    return false;
+  });
 
   const tracksKey = file.audioTracks.join('\n');
   const loadAudio = useCallback(async () => {
@@ -121,7 +248,7 @@ export function ClipPlayer({ file, files, formatBytes, onNavigate, onClose, onSh
         setStatus(`${result.trackCount} audio tracks found. Download FFmpeg for per-track volume control.`);
         setStatusKind('info');
       } else if (result.tracks.length > 1) {
-        setStatus(`Found ${result.trackCount} audio tracks. Use the sliders to balance them.`);
+        setStatus(`Found ${result.trackCount} audio tracks. Use the audio mixer to balance them.`);
         setStatusKind('info');
       }
     } catch (error) {
@@ -133,8 +260,8 @@ export function ClipPlayer({ file, files, formatBytes, onNavigate, onClose, onSh
     }
   }, [file.isVideo, file.path, tracksKey]);
 
-  // Start keyboard focus on Play (not the first header button) so Space plays
-  // the clip instead of activating "Previous clip". useDialog's effect runs first.
+  // Start keyboard focus on the dock Play button so Space plays the clip.
+  // useDialog's effect runs first, so it focuses the first control only if needed.
   useEffect(() => {
     if (file.isVideo) playRef.current?.focus();
   }, [file.path, file.isVideo]);
@@ -153,6 +280,11 @@ export function ClipPlayer({ file, files, formatBytes, onNavigate, onClose, onSh
     setDimensions(null);
     setLastExport(null);
     setDeleteArmed(false);
+    setDeleteStyle(null);
+    setDeleting(false);
+    setEditing(false);
+    setMixerOpen(false);
+    setMixerStyle(null);
     setExporting('');
     setMuted(false);
     setMasterVolume(1);
@@ -183,13 +315,121 @@ export function ClipPlayer({ file, files, formatBytes, onNavigate, onClose, onSh
     }
   }, [masterVolume, muted, rate, activeTracks, trackVolumes, file.path]);
 
-  function syncTracks(play: boolean) {
+  // Info/good toasts dismiss themselves; errors stay until the next action.
+  useEffect(() => {
+    if (!status || statusKind === 'error') return undefined;
+    const timer = window.setTimeout(() => {
+      setStatus((current) => (current === status ? '' : current));
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [status, statusKind]);
+
+  // While playing, follow the actual video clock each frame so the playhead is
+  // smooth and always reflects real playback (never an eased catch-up).
+  useEffect(() => {
+    if (!playing || !file.isVideo) return undefined;
+    let frame = 0;
+    const tick = () => {
+      const video = videoRef.current;
+      if (video && !video.paused && !scrubbingRef.current) setPosition(video.currentTime);
+      frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frame);
+  }, [playing, file.isVideo]);
+
+  // Popovers live inside the player (absolute positioning), so clamp them to the
+  // player box rather than the viewport. This keeps them unclipped at any size.
+  const positionPopover = useCallback((anchor: HTMLElement | null, popover: HTMLElement | null, fallbackWidth: number, fallbackHeight: number): PopoverPosition => {
+    const player = dialogRef.current;
+    const playerRect = player?.getBoundingClientRect();
+    const bounds = playerRect
+      ? { left: playerRect.left, top: playerRect.top, width: playerRect.width, height: playerRect.height }
+      : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+    const width = Math.min(popover?.offsetWidth || fallbackWidth, Math.max(160, bounds.width - 16));
+    const height = Math.min(popover?.offsetHeight || fallbackHeight, Math.max(80, bounds.height - 16));
+    const rect = anchor?.getBoundingClientRect();
+    const anchorCenter = rect ? rect.left + rect.width / 2 : bounds.left + bounds.width / 2;
+    const leftViewport = Math.max(bounds.left + 8, Math.min(anchorCenter - width / 2, bounds.left + bounds.width - width - 8));
+    let topViewport = rect ? rect.top - height - 10 : bounds.top + bounds.height - height - 24;
+    if (topViewport < bounds.top + 8) topViewport = rect ? rect.bottom + 10 : bounds.top + 8;
+    topViewport = Math.max(bounds.top + 8, Math.min(topViewport, bounds.top + bounds.height - height - 8));
+    return { left: leftViewport - bounds.left, top: topViewport - bounds.top };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!mixerOpen) return undefined;
+    const update = () => {
+      const next = positionPopover(speakerRef.current, mixerRef.current, 300, 260);
+      setMixerStyle((current) => (samePosition(current, next) ? current : next));
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    if (mixerRef.current) observer.observe(mixerRef.current);
+    if (dialogRef.current) observer.observe(dialogRef.current);
+    window.addEventListener('resize', update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, [mixerOpen, positionPopover]);
+
+  useEffect(() => {
+    if (!mixerOpen) return undefined;
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (mixerRef.current?.contains(target) || speakerRef.current?.contains(target)) return;
+      setMixerOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    const first = mixerRef.current?.querySelector<HTMLElement>('input, button');
+    first?.focus({ preventScroll: true });
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+    };
+  }, [mixerOpen]);
+
+  useLayoutEffect(() => {
+    if (!deleteArmed) return undefined;
+    const update = () => {
+      const next = positionPopover(trashRef.current, deleteRef.current, 248, 150);
+      setDeleteStyle((current) => (samePosition(current, next) ? current : next));
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    if (deleteRef.current) observer.observe(deleteRef.current);
+    if (dialogRef.current) observer.observe(dialogRef.current);
+    window.addEventListener('resize', update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, [deleteArmed, positionPopover]);
+
+  useEffect(() => {
+    if (!deleteArmed) return undefined;
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (deleteRef.current?.contains(target) || trashRef.current?.contains(target)) return;
+      setDeleteArmed(false);
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    const cancel = deleteRef.current?.querySelector<HTMLElement>('.clip-delete-cancel');
+    cancel?.focus({ preventScroll: true });
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+    };
+  }, [deleteArmed]);
+
+  function syncTracks(play: boolean, forceSync = false) {
     const video = videoRef.current;
     if (!video) return;
     activeTracks.forEach((_, index) => {
       const element = trackRefs.current[index];
       if (!element) return;
-      if (Math.abs(element.currentTime - video.currentTime) > 0.25) element.currentTime = video.currentTime;
+      if (forceSync || Math.abs(element.currentTime - video.currentTime) > 0.25) element.currentTime = video.currentTime;
       element.playbackRate = video.playbackRate;
       element.volume = Math.max(0, Math.min(1, masterVolume * (trackVolumes[index] ?? 1)));
       element.muted = muted;
@@ -242,6 +482,8 @@ export function ClipPlayer({ file, files, formatBytes, onNavigate, onClose, onSh
     }
   }
 
+  // Instant hard seek: clicking or dragging the timeline jumps straight to that
+  // frame (NVIDIA-overlay style). No easing or catch-up animation.
   function seek(value: number, keepStop = false) {
     const video = videoRef.current;
     if (!video) return;
@@ -250,7 +492,35 @@ export function ClipPlayer({ file, files, formatBytes, onNavigate, onClose, onSh
     const next = Math.max(0, Math.min(limit || 0, Number.isFinite(value) ? value : 0));
     video.currentTime = next;
     setPosition(next);
-    syncTracks(!video.paused);
+    syncTracks(!video.paused, true);
+  }
+
+  function seekFromPointer(clientX: number) {
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const total = duration || (videoRef.current?.duration ?? 0);
+    if (total > 0) seek(ratio * total);
+  }
+
+  function handleScrubDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    scrubbingRef.current = true;
+    try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* ignore */ }
+    seekFromPointer(event.clientX);
+    event.currentTarget.focus({ preventScroll: true });
+  }
+
+  function handleScrubMove(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!scrubbingRef.current) return;
+    seekFromPointer(event.clientX);
+  }
+
+  function endScrub(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!scrubbingRef.current) return;
+    scrubbingRef.current = false;
+    try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* ignore */ }
   }
 
   function seekBy(delta: number) {
@@ -312,6 +582,27 @@ export function ClipPlayer({ file, files, formatBytes, onNavigate, onClose, onSh
       setInfo(!value ? 'Audio muted.' : 'Audio unmuted.');
       return !value;
     });
+  }
+
+  function openMixer() {
+    if (mixerOpen) return;
+    setDeleteArmed(false);
+    setMixerStyle(positionPopover(speakerRef.current, null, 300, 260));
+    setMixerOpen(true);
+  }
+
+  function closeMixer(restoreFocus = false) {
+    setMixerOpen(false);
+    setMixerStyle(null);
+    if (restoreFocus) speakerRef.current?.focus();
+  }
+
+  function toggleDeleteConfirm() {
+    if (deleteArmed) { setDeleteArmed(false); return; }
+    setMixerOpen(false);
+    setMixerStyle(null);
+    setDeleteStyle(positionPopover(trashRef.current, null, 248, 150));
+    setDeleteArmed(true);
   }
 
   async function enableFfmpeg() {
@@ -403,6 +694,16 @@ export function ClipPlayer({ file, files, formatBytes, onNavigate, onClose, onSh
     if (next && next.path !== file.path) onNavigate(next);
   }
 
+  function closeEditor() {
+    setEditing(false);
+    editRef.current?.focus();
+  }
+
+  function toggleEdit() {
+    if (!file.isVideo) return;
+    setEditing((value) => !value);
+  }
+
   // Stable keyboard handler reads current actions through a ref so it does not
   // re-register on every timeupdate.
   const actionsRef = useRef({
@@ -415,6 +716,8 @@ export function ClipPlayer({ file, files, formatBytes, onNavigate, onClose, onSh
     playSelection,
     toggleMute,
     seek,
+    navigate,
+    toggleEdit,
     getDuration: () => duration,
   });
   actionsRef.current = {
@@ -427,25 +730,31 @@ export function ClipPlayer({ file, files, formatBytes, onNavigate, onClose, onSh
     playSelection,
     toggleMute,
     seek,
+    navigate,
+    toggleEdit,
     getDuration: () => duration,
   };
 
   useEffect(() => {
-    if (!file.isVideo) return undefined;
     const handler = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || target?.isContentEditable) return;
-      const actions = actionsRef.current;
       const key = event.key;
+      if (key === 'Escape') return;
+      const actions = actionsRef.current;
+      if (!file.isVideo) {
+        if (key === 'ArrowLeft' || key === 'PageUp') { event.preventDefault(); actions.navigate(-1); }
+        else if (key === 'ArrowRight' || key === 'PageDown') { event.preventDefault(); actions.navigate(1); }
+        return;
+      }
       if (key === ' ' || key === 'Spacebar') {
         if (target?.closest('button, a, [role="button"], summary')) return;
         event.preventDefault();
         actions.toggle();
         return;
       }
-      if (key === 'Escape') return;
       const lower = key.toLowerCase();
       if (lower === 'k') { event.preventDefault(); actions.toggle(); }
       else if (key === 'ArrowLeft' || lower === 'j') { event.preventDefault(); actions.seekBy(event.shiftKey ? -1 : -5); }
@@ -457,6 +766,9 @@ export function ClipPlayer({ file, files, formatBytes, onNavigate, onClose, onSh
       else if (lower === 'x') { event.preventDefault(); actions.clearMarks(); }
       else if (lower === 'm') { event.preventDefault(); actions.toggleMute(); }
       else if (lower === 'p') { event.preventDefault(); actions.playSelection(); }
+      else if (lower === 'e') { event.preventDefault(); actions.toggleEdit(); }
+      else if (key === 'PageUp') { event.preventDefault(); actions.navigate(-1); }
+      else if (key === 'PageDown') { event.preventDefault(); actions.navigate(1); }
       else if (key === 'Home') { event.preventDefault(); actions.seek(0); }
       else if (key === 'End') { event.preventDefault(); actions.seek(actions.getDuration()); }
     };
@@ -468,235 +780,315 @@ export function ClipPlayer({ file, files, formatBytes, onNavigate, onClose, onSh
   const selectedDuration = selected ? markOut - markIn : 0;
   const tracks = audio?.trackCount || file.audioTracks.length;
   const hasFfmpeg = audio?.ffmpeg === true;
-  const canMixTracks = (audio?.tracks.length || 0) > 1;
   const sizeLabel = formatBytes ? formatBytes(file.size) : fallbackFormatBytes(file.size);
   const dateLabel = formatWhen(file.date);
+  const title = folderLabel(file.path) || file.name;
   const playerIndex = files ? files.findIndex((item) => item.path === file.path) : -1;
   const canNavigate = !!files && files.length > 1 && !!onNavigate;
   const metaParts = [
-    file.isVideo ? 'Video' : 'Image',
+    playerIndex >= 0 ? `${playerIndex + 1} of ${files?.length || 1}` : '',
+    file.isVideo ? 'Video clip' : 'Image',
     dateLabel,
-    sizeLabel,
-    dimensions ? `${dimensions.width} x ${dimensions.height}` : '',
     tracks ? `${tracks} audio track${tracks === 1 ? '' : 's'}` : '',
   ].filter(Boolean);
-
-  function trackPosition(value: number) {
-    const ratio = duration > 0 ? Math.max(0, Math.min(1, value / duration)) : 0;
-    return `calc(7px + (100% - 14px) * ${ratio})`;
-  }
-
-  function trackSpan(start: number, end: number) {
-    const ratio = duration > 0 ? Math.max(0, Math.min(1, (end - start) / duration)) : 0;
-    return `calc((100% - 14px) * ${ratio})`;
-  }
-
-  const footerHint = file.isVideo
-    ? 'Space/K play/pause · J/L seek · I/O marks · P play selection · M mute · Esc close'
-    : 'Image preview. Local file only. Esc closes this viewer.';
-  const statusText = audioBusy ? 'Checking audio tracks...' : status || footerHint;
+  const specParts = [
+    dimensions ? `${dimensions.width} × ${dimensions.height}` : '',
+    sizeLabel,
+  ].filter(Boolean);
+  const ratio = duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0;
+  const inRatio = duration > 0 && markIn >= 0 ? Math.max(0, Math.min(1, markIn / duration)) : 0;
+  const outRatio = duration > 0 && markOut >= 0 ? Math.max(0, Math.min(1, markOut / duration)) : 0;
+  const scrubAttr = duration > 0 ? Math.min(position, duration) : 0;
 
   return <div id="veil" className="on clip-veil" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <div ref={dialogRef} className="clip-player" role="dialog" aria-modal="true" aria-labelledby="clip-player-title">
       <header className="clip-player-head">
+        <div className="clip-head-icon" aria-hidden="true">{file.isVideo ? <FilmIcon /> : <ImageIcon />}</div>
         <div className="clip-player-title">
-          <div className="clip-player-kicker">
-            {file.isVideo ? 'Video clip' : 'Image'}{playerIndex >= 0 ? ` · ${playerIndex + 1} of ${files?.length || 1}` : ''}
-          </div>
-          <strong id="clip-player-title" title={file.name}>{file.name}</strong>
+          <strong id="clip-player-title" title={file.name}>{title}</strong>
+          <span className="clip-player-sub" title={file.name}>{file.name}</span>
           <span className="clip-player-meta">{metaParts.join(' · ')}</span>
         </div>
-        <div className="clip-player-nav">
-          {canNavigate && <>
-            <button type="button" className="icon-button secondary" aria-label="Previous clip" title="Previous clip" onClick={() => navigate(-1)}><ChevronIcon direction="left" /></button>
-            <button type="button" className="icon-button secondary" aria-label="Next clip" title="Next clip" onClick={() => navigate(1)}><ChevronIcon direction="right" /></button>
-          </>}
-          <button type="button" className="icon-button secondary" aria-label="Close clip player" title="Close (Esc)" onClick={onClose}><CloseIcon /></button>
+        <div className="clip-head-right">
+          {specParts.length > 0 && <span className="clip-head-spec">{specParts.join('  |  ')}</span>}
+          <button type="button" className="clip-head-close" aria-label="Close clip player" title="Close (Esc)" onClick={onClose}><CloseIcon /></button>
         </div>
       </header>
 
-      {file.isVideo ? <div className="clip-stage">
-        <video
-          ref={videoRef}
-          src={clipMediaUrl(file.path)}
-          preload="metadata"
-          playsInline
-          title="Click to play or pause"
-          onClick={toggle}
-          onLoadedMetadata={(event) => {
-            const video = event.currentTarget;
-            setDuration(Number.isFinite(video.duration) ? video.duration : 0);
-            if (video.videoWidth && video.videoHeight) setDimensions({ width: video.videoWidth, height: video.videoHeight });
-          }}
-          onTimeUpdate={(event) => {
-            const video = event.currentTarget;
-            const stopAt = stopAtRef.current;
-            if (stopAt !== null && video.currentTime >= stopAt - 0.005) {
-              stopAtRef.current = null;
-              video.pause();
-              video.currentTime = stopAt;
-              setPosition(stopAt);
-              syncTracks(false);
-              setInfo(`Stopped at OUT (${formatTime(stopAt)}).`);
-              return;
-            }
-            setPosition(video.currentTime);
-            if (playing) syncTracks(true);
-          }}
-          onPlay={() => { setPlaying(true); syncTracks(true); }}
-          onPause={() => { setPlaying(false); syncTracks(false); }}
-          onEnded={() => { setPlaying(false); stopAtRef.current = null; syncTracks(false); }}
-          onSeeked={() => syncTracks(!videoRef.current?.paused)}
-          onRateChange={(event) => {
-            const video = event.currentTarget;
-            trackRefs.current.forEach((element) => { if (element) element.playbackRate = video.playbackRate; });
-          }}
-          onError={() => setError('Windows could not play this file (codec missing?). Use "Show in folder" to open it in another player.')}
-        />
-        {activeTracks.map((track, index) => <audio
-          key={track.url}
-          ref={(element) => { trackRefs.current[index] = element; }}
-          src={track.url}
-          preload="auto"
-          onError={() => setError(`Could not load ${track.label.toLowerCase()}.`)}
-        />)}
-      </div> : <div className="clip-stage image">
-        <img
-          src={clipMediaUrl(file.path)}
-          alt={file.name}
-          onLoad={(event) => {
-            const image = event.currentTarget;
-            if (image.naturalWidth && image.naturalHeight) setDimensions({ width: image.naturalWidth, height: image.naturalHeight });
-          }}
-          onError={() => setError('Could not open this image.')}
-        />
-      </div>}
+      <div className={`clip-player-main${editing && file.isVideo ? ' editing' : ''}`}>
+        <div className="clip-preview-col">
+          <div className={`clip-stage${file.isVideo ? '' : ' image'}`}>
+            {file.isVideo ? <>
+              <video
+                ref={videoRef}
+                src={clipMediaUrl(file.path)}
+                preload="metadata"
+                playsInline
+                title="Click to play or pause"
+                onClick={toggle}
+                onLoadedMetadata={(event) => {
+                  const video = event.currentTarget;
+                  setDuration(Number.isFinite(video.duration) ? video.duration : 0);
+                  if (video.videoWidth && video.videoHeight) setDimensions({ width: video.videoWidth, height: video.videoHeight });
+                }}
+                onTimeUpdate={(event) => {
+                  const video = event.currentTarget;
+                  const stopAt = stopAtRef.current;
+                  if (stopAt !== null && video.currentTime >= stopAt - 0.005) {
+                    stopAtRef.current = null;
+                    video.pause();
+                    video.currentTime = stopAt;
+                    setPosition(stopAt);
+                    syncTracks(false);
+                    setInfo(`Stopped at OUT (${formatTime(stopAt)}).`);
+                    return;
+                  }
+                  setPosition(video.currentTime);
+                  if (!video.paused) syncTracks(true);
+                }}
+                onPlay={() => { setPlaying(true); syncTracks(true); }}
+                onPause={() => { setPlaying(false); syncTracks(false); }}
+                onEnded={() => { setPlaying(false); stopAtRef.current = null; syncTracks(false); }}
+                onSeeked={() => syncTracks(!videoRef.current?.paused)}
+                onRateChange={(event) => {
+                  const video = event.currentTarget;
+                  trackRefs.current.forEach((element) => { if (element) element.playbackRate = video.playbackRate; });
+                }}
+                onError={() => setError('Windows could not play this file (codec missing?). Use the folder button to open it in another player.')}
+              />
+              {!playing && <button type="button" className="clip-stage-play" tabIndex={-1} aria-label="Play" title="Play (Space)" onClick={toggle}><PlayIcon /></button>}
+              {activeTracks.map((track, index) => <audio
+                key={track.url}
+                ref={(element) => { trackRefs.current[index] = element; }}
+                src={track.url}
+                preload="auto"
+                onError={() => setError(`Could not load ${track.label.toLowerCase()}.`)}
+              />)}
+            </> : <img
+              src={clipMediaUrl(file.path)}
+              alt={file.name}
+              onLoad={(event) => {
+                const image = event.currentTarget;
+                if (image.naturalWidth && image.naturalHeight) setDimensions({ width: image.naturalWidth, height: image.naturalHeight });
+              }}
+              onError={() => setError('Could not open this image.')}
+            />}
 
-      {file.isVideo && <div className="clip-controls">
-        <div className="clip-timeline">
-          <div className="clip-timeline-track">
-            {selected && <span className="clip-trim-range" aria-hidden="true" style={{
-              left: trackPosition(markIn),
-              width: trackSpan(markIn, markOut),
-            }} />}
-            {markIn >= 0 && <span className="clip-marker in" aria-hidden="true" data-label="IN" style={{ left: trackPosition(markIn) }} title={`IN ${formatTime(markIn)}`} />}
-            {markOut >= 0 && <span className="clip-marker out" aria-hidden="true" data-label="OUT" style={{ left: trackPosition(markOut) }} title={`OUT ${formatTime(markOut)}`} />}
-            <input
-              type="range"
-              className="clip-scrub"
-              min={0}
-              max={duration || 0}
-              step={0.01}
-              value={Math.min(position, duration || 0)}
-              aria-label="Clip position"
-              aria-valuetext={`${formatTime(position)} of ${formatTime(duration)}`}
-              onChange={(event) => seek(Number(event.target.value))}
-            />
+            {canNavigate && <>
+              <button type="button" className="clip-stage-nav prev" aria-label="Previous clip" title="Previous clip (PageUp)" onClick={() => navigate(-1)}><ChevronIcon direction="left" /></button>
+              <button type="button" className="clip-stage-nav next" aria-label="Next clip" title="Next clip (PageDown)" onClick={() => navigate(1)}><ChevronIcon direction="right" /></button>
+            </>}
+
+            <div className={`clip-toast-wrap${status ? ' show' : ''}`} aria-live="polite">
+              {status && <div className={`clip-toast kind-${statusKind}`} role="status">
+                {statusKind === 'good' ? <span className="clip-status-dot" aria-hidden="true" /> : statusKind === 'error' ? <span className="clip-status-dot" aria-hidden="true" /> : null}
+                <span>{status}</span>
+              </div>}
+            </div>
           </div>
-          <span className="clip-time">{formatTime(position)} <small>/ {formatTime(duration)}</small></span>
+
+          {file.isVideo ? <div className="clip-dock">
+            <button ref={playRef} type="button" className="clip-dock-btn clip-dock-play primary" onClick={toggle} title={playing ? 'Pause (Space)' : 'Play (Space)'} aria-label={playing ? 'Pause' : 'Play'}>{playing ? <PauseIcon /> : <PlayIcon />}</button>
+
+            <div className="clip-timeline">
+              <div
+                ref={trackRef}
+                className="clip-scrub"
+                role="slider"
+                tabIndex={0}
+                aria-label="Clip position"
+                aria-valuemin={0}
+                aria-valuemax={duration || 0}
+                aria-valuenow={scrubAttr}
+                aria-valuetext={`${formatClock(position)} of ${formatClock(duration)}`}
+                onPointerDown={handleScrubDown}
+                onPointerMove={handleScrubMove}
+                onPointerUp={endScrub}
+                onPointerCancel={endScrub}
+                onLostPointerCapture={() => { scrubbingRef.current = false; }}
+              >
+                <div className="clip-scrub-rail" aria-hidden="true">
+                  <span className="clip-scrub-fill" style={{ width: `${ratio * 100}%` }} />
+                  {selected && <span className="clip-trim-range" style={{ left: `${inRatio * 100}%`, width: `${Math.max(0, outRatio - inRatio) * 100}%` }} />}
+                  {markIn >= 0 && <span className="clip-marker in" data-label="IN" style={{ left: `${inRatio * 100}%` }} title={`IN ${formatTime(markIn)}`} />}
+                  {markOut >= 0 && <span className="clip-marker out" data-label="OUT" style={{ left: `${outRatio * 100}%` }} title={`OUT ${formatTime(markOut)}`} />}
+                  <span className="clip-scrub-knob" style={{ left: `${ratio * 100}%` }} />
+                </div>
+              </div>
+              <span className="clip-time">{formatClock(position)} <small>/ {formatClock(duration)}</small></span>
+            </div>
+
+            <div className="clip-dock-actions">
+              <div className="clip-volume-quick">
+                <button
+                  ref={speakerRef}
+                  type="button"
+                  className={`clip-dock-btn${muted ? ' active' : ''}`}
+                  onClick={toggleMute}
+                  onContextMenu={(event) => { event.preventDefault(); openMixer(); }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      openMixer();
+                    }
+                  }}
+                  title={muted ? 'Unmute (M) · Right-click for audio mixer' : 'Mute (M) · Right-click for audio mixer'}
+                  aria-label={muted ? 'Unmute' : 'Mute'}
+                  aria-haspopup="dialog"
+                  aria-expanded={mixerOpen}
+                  aria-keyshortcuts="Shift+F10"
+                ><VolumeIcon muted={muted || masterVolume === 0} /></button>
+                <input type="range" className="clip-master-slider" min={0} max={1} step={0.01} value={masterVolume} aria-label="Volume" onChange={(event) => setMasterVolume(Number(event.target.value))} />
+              </div>
+              <button ref={editRef} type="button" className={`clip-dock-btn clip-edit-toggle${editing ? ' active' : ''}`} onClick={toggleEdit} aria-pressed={editing} aria-controls="clip-inspector" aria-label="Edit clip" title="Edit clip (E)"><EditIcon /><span className="clip-edit-label">Edit</span></button>
+              <button type="button" className="clip-dock-btn" onClick={() => onShowPath(file.path)} aria-label="Show in folder" title="Show in folder"><FolderIcon /></button>
+              {onDelete && <button ref={trashRef} type="button" className="clip-dock-btn" onClick={toggleDeleteConfirm} aria-label="Delete clip" aria-haspopup="dialog" aria-expanded={deleteArmed} title="Move to Recycle Bin"><TrashIcon /></button>}
+            </div>
+          </div> : <div className="clip-dock clip-dock-image">
+            <div className="clip-dock-spacer" />
+            <div className="clip-dock-actions">
+              <button type="button" className="clip-dock-btn" onClick={() => onShowPath(file.path)} aria-label="Show in folder" title="Show in folder"><FolderIcon /></button>
+              {onDelete && <button ref={trashRef} type="button" className="clip-dock-btn" onClick={toggleDeleteConfirm} aria-label="Delete image" aria-haspopup="dialog" aria-expanded={deleteArmed} title="Move to Recycle Bin"><TrashIcon /></button>}
+            </div>
+          </div>}
         </div>
 
-        <div className="clip-buttons clip-transport">
-          <button type="button" className="icon-button secondary" onClick={() => seekBy(-5)} title="Back 5 seconds (J)" aria-label="Back 5 seconds"><SkipBackIcon /></button>
-          <button type="button" className="icon-button secondary" onClick={() => step(-1)} title="Previous frame (,)" aria-label="Previous frame"><FrameIcon direction="back" /></button>
-          <button ref={playRef} type="button" className="icon-button primary clip-play" onClick={toggle} title={playing ? 'Pause (Space)' : 'Play (Space)'} aria-label={playing ? 'Pause' : 'Play'}>{playing ? <PauseIcon /> : <PlayIcon />}</button>
-          <button type="button" className="icon-button secondary" onClick={() => step(1)} title="Next frame (.)" aria-label="Next frame"><FrameIcon direction="forward" /></button>
-          <button type="button" className="icon-button secondary" onClick={() => seekBy(5)} title="Forward 5 seconds (L)" aria-label="Forward 5 seconds"><SkipForwardIcon /></button>
-          <label className="clip-speed">Speed
-            <select value={rate} onChange={(event) => setRate(Number(event.target.value))} aria-label="Playback speed">
-              {[0.25, 0.5, 1, 1.5, 2].map((value) => <option key={value} value={value}>{value}x</option>)}
-            </select>
-          </label>
-          <div className="clip-volume">
-            <button type="button" className={`icon-button subtle ${muted ? 'active' : ''}`} onClick={toggleMute} title={muted ? 'Unmute (M)' : 'Mute (M)'} aria-label={muted ? 'Unmute' : 'Mute'}><VolumeIcon muted={muted} /></button>
-            <input type="range" min={0} max={1} step={0.01} value={masterVolume} aria-label="Volume" onChange={(event) => setMasterVolume(Number(event.target.value))} />
-            <b>{Math.round(masterVolume * 100)}%</b>
-          </div>
-        </div>
+        {editing && file.isVideo && <>
+          <button type="button" className="clip-inspector-scrim" aria-label="Close edit panel" onClick={closeEditor} />
+          <aside id="clip-inspector" className="clip-inspector" aria-label="Edit clip">
+            <header className="clip-inspector-head">
+              <strong>Edit clip</strong>
+              <button type="button" className="clip-dock-btn small" aria-label="Close edit panel" title="Close edit panel (Esc)" onClick={closeEditor}><CloseIcon /></button>
+            </header>
+            <div className="clip-inspector-body">
+              <section className="clip-panel-section">
+                <h3 className="clip-panel-title">Trim</h3>
+                <div className="clip-panel-grid">
+                  <button type="button" className="button secondary small" onClick={markInHere} title="Set IN at the current position (I)">Set IN <kbd>I</kbd></button>
+                  <button type="button" className="button secondary small" onClick={markOutHere} title="Set OUT at the current position (O)">Set OUT <kbd>O</kbd></button>
+                </div>
+                <div className="clip-trim-times">
+                  <div><span>IN</span><b>{markIn >= 0 ? formatTime(markIn) : '--:--.-'}</b></div>
+                  <div><span>OUT</span><b>{markOut >= 0 ? formatTime(markOut) : '--:--.-'}</b></div>
+                </div>
+                <div className="clip-panel-note">{selected ? `${selectedDuration.toFixed(1)} s selected` : 'Set IN and OUT on the timeline to trim.'}</div>
+                <div className="clip-panel-actions">
+                  <button type="button" className="button secondary small" onClick={playSelection} disabled={!selected || exporting !== ''} title="Play from IN to OUT (P)">Play selection <kbd>P</kbd></button>
+                  <button type="button" className="button ghost small" onClick={clearMarks} disabled={markIn < 0 && markOut < 0} title="Clear trim marks (X)">Clear</button>
+                </div>
+              </section>
 
-        <div className="clip-buttons clip-edit-row">
-          <button type="button" className="button secondary clip-mark-button" onClick={markInHere} title="Set IN at the current position (I)">Set IN <kbd>I</kbd></button>
-          <button type="button" className="button secondary clip-mark-button" onClick={markOutHere} title="Set OUT at the current position (O)">Set OUT <kbd>O</kbd></button>
-          <button type="button" className="button secondary clip-mark-button" onClick={playSelection} disabled={!selected || exporting !== ''} title="Play from IN to OUT (P)">Play selection <kbd>P</kbd></button>
-          <button type="button" className="icon-button subtle" onClick={clearMarks} disabled={markIn < 0 && markOut < 0} title="Clear trim marks (X)" aria-label="Clear trim marks"><CloseIcon /></button>
-          <span className="clip-marks">
-            {selected
-              ? <>IN <b>{formatTime(markIn)}</b> → OUT <b>{formatTime(markOut)}</b> <em>({selectedDuration.toFixed(1)} s)</em></>
-              : markIn >= 0
-                ? <>IN <b>{formatTime(markIn)}</b> / OUT <b>--</b></>
-                : markOut >= 0
-                  ? <>IN <b>--</b> / OUT <b>{formatTime(markOut)}</b></>
-                  : 'Set IN and OUT to trim'}
-          </span>
-        </div>
-
-        <div className="clip-export-row">
-          <label className="inline-check clip-precise">
-            <input type="checkbox" checked={precise} onChange={(event) => setPrecise(event.target.checked)} disabled={!!exporting || downloading} />
-            Precise cut (re-encode)
-          </label>
-          <div className="clip-export-actions">
-            <button type="button" className="button secondary" onClick={() => void exportClip('trim')} disabled={!hasFfmpeg || !selected || !!exporting || downloading}>
-              {exporting === 'trim' ? 'Exporting...' : 'Export trim'}
-            </button>
-            <button type="button" className="button secondary" onClick={() => void exportClip('frame')} disabled={!hasFfmpeg || !!exporting || downloading}>
-              {exporting === 'frame' ? 'Saving...' : 'Save frame'}
-            </button>
-            {!hasFfmpeg && <button type="button" className="button secondary" onClick={() => void enableFfmpeg()} disabled={!!exporting || downloading || audioBusy}>
-              {downloading ? 'Downloading...' : 'Download FFmpeg (80 MB)'}
-            </button>}
-          </div>
-        </div>
-
-        {canMixTracks && <div className="clip-track-audio">
-          <div className="clip-track-head">
-            <label className="clip-track-toggle"><input type="checkbox" checked={useTracks} onChange={(event) => setUseTracks(event.target.checked)} /> Per-track audio levels</label>
-            <button type="button" className="button ghost small" onClick={() => setTrackVolumes(audio?.tracks.map(() => 1) ?? [])} disabled={!!exporting}>Reset levels</button>
-          </div>
-          {useTracks && <div className="clip-track-list">
-            {audio?.tracks.map((track, index) => <label key={track.url} className="clip-track-row">
-              <span title={track.kind === 'embedded' ? 'Embedded audio track' : 'Sidecar audio file'}>{track.label}</span>
-              <input type="range" min={0} max={1} step={0.01} value={trackVolumes[index] ?? 1} aria-label={`${track.label} volume`}
-                onChange={(event) => {
-                  const value = Number(event.target.value);
-                  setTrackVolumes((current) => {
+              <section className="clip-panel-section">
+                <h3 className="clip-panel-title">Audio</h3>
+                <AudioLevels
+                  audio={audio}
+                  audioBusy={audioBusy}
+                  muted={muted}
+                  masterVolume={masterVolume}
+                  onMasterVolume={setMasterVolume}
+                  onToggleMute={toggleMute}
+                  useTracks={useTracks}
+                  onUseTracks={setUseTracks}
+                  trackVolumes={trackVolumes}
+                  onTrackVolume={(index, value) => setTrackVolumes((current) => {
                     const next = [...current];
                     next[index] = value;
                     return next;
-                  });
-                }} />
-              <b>{Math.round((trackVolumes[index] ?? 1) * 100)}%</b>
-            </label>)}
-          </div>}
-        </div>}
+                  })}
+                  onResetLevels={() => setTrackVolumes(audio?.tracks.map(() => 1) ?? [])}
+                  downloading={downloading}
+                  onDownloadFfmpeg={() => void enableFfmpeg()}
+                />
+              </section>
+
+              <section className="clip-panel-section">
+                <h3 className="clip-panel-title">Playback</h3>
+                <label className="clip-field-row">
+                  <span>Speed</span>
+                  <select value={rate} onChange={(event) => setRate(Number(event.target.value))} aria-label="Playback speed">
+                    {[0.25, 0.5, 1, 1.5, 2].map((value) => <option key={value} value={value}>{value}x</option>)}
+                  </select>
+                </label>
+                <div className="clip-panel-grid">
+                  <button type="button" className="button secondary small clip-frame-btn" onClick={() => step(-1)} title="Previous frame (,)"><FrameIcon direction="back" /> Frame</button>
+                  <button type="button" className="button secondary small clip-frame-btn" onClick={() => step(1)} title="Next frame (.)">Frame <FrameIcon direction="forward" /></button>
+                </div>
+              </section>
+
+              <section className="clip-panel-section">
+                <h3 className="clip-panel-title">Export</h3>
+                <label className="inline-check clip-precise">
+                  <input type="checkbox" checked={precise} onChange={(event) => setPrecise(event.target.checked)} disabled={!!exporting || downloading} />
+                  <span>Precise cut (re-encode)</span>
+                </label>
+                <div className="clip-export-actions">
+                  <button type="button" className="button primary small" onClick={() => void exportClip('trim')} disabled={!hasFfmpeg || !selected || !!exporting || downloading}>
+                    {exporting === 'trim' ? 'Exporting...' : 'Export trim'}
+                  </button>
+                  <button type="button" className="button secondary small" onClick={() => void exportClip('frame')} disabled={!hasFfmpeg || !!exporting || downloading}>
+                    {exporting === 'frame' ? 'Saving...' : 'Save frame'}
+                  </button>
+                </div>
+                {!hasFfmpeg && (!audioBusy
+                  ? <button type="button" className="button secondary small" onClick={() => void enableFfmpeg()} disabled={!!exporting || downloading || audioBusy}>{downloading ? 'Downloading...' : 'Download FFmpeg (80 MB)'}</button>
+                  : <div className="clip-panel-note"><span className="spinner" aria-hidden="true" /> Checking tools...</div>)}
+                {hasFfmpeg && <div className="clip-panel-note">FFmpeg ready. New files save next to the original.</div>}
+                {lastExport && <div className="clip-export-result" role="status">
+                  <div className="clip-export-copy">
+                    <strong>{lastExport.mode === 'trim' ? 'Trimmed copy saved' : 'Frame saved'}</strong>
+                    <span className="path-inline" title={lastExport.path}>{lastExport.path}</span>
+                  </div>
+                  <div className="actions">
+                    <button type="button" className="button secondary small" onClick={() => onShowPath(lastExport.path)}>Show in folder</button>
+                    {onOpenPath && <button type="button" className="button secondary small" onClick={() => onOpenPath(lastExport.path)}>Open file</button>}
+                  </div>
+                </div>}
+              </section>
+
+              <section className="clip-panel-section clip-panel-shortcuts">
+                <div className="clip-panel-note">Space/K play · J/L seek · I/O marks · P selection · M mute · , . frame step · E edit · PageUp/PageDown previous/next · Esc close</div>
+              </section>
+            </div>
+          </aside>
+        </>}
+      </div>
+
+      {mixerOpen && file.isVideo && <div ref={mixerRef} className="clip-popover clip-mixer" role="dialog" aria-label="Audio mixer" style={mixerStyle ?? { left: 0, top: 0, visibility: 'hidden' }}>
+        <div className="clip-popover-head">
+          <strong>Audio mixer</strong>
+          <button type="button" className="clip-dock-btn small" aria-label="Close audio mixer" onClick={() => closeMixer(true)}><CloseIcon /></button>
+        </div>
+        <AudioLevels
+          audio={audio}
+          audioBusy={audioBusy}
+          muted={muted}
+          masterVolume={masterVolume}
+          onMasterVolume={setMasterVolume}
+          onToggleMute={toggleMute}
+          useTracks={useTracks}
+          onUseTracks={setUseTracks}
+          trackVolumes={trackVolumes}
+          onTrackVolume={(index, value) => setTrackVolumes((current) => {
+            const next = [...current];
+            next[index] = value;
+            return next;
+          })}
+          onResetLevels={() => setTrackVolumes(audio?.tracks.map(() => 1) ?? [])}
+          downloading={downloading}
+          onDownloadFfmpeg={() => void enableFfmpeg()}
+        />
+        <div className="clip-panel-note clip-mixer-hint">Click the speaker icon to mute · Right-click it to open this mixer.</div>
       </div>}
 
-      {lastExport && <div className="clip-export-result" role="status">
-        <div className="clip-export-copy">
-          <strong>{lastExport.mode === 'trim' ? 'Trimmed copy saved' : 'Frame saved'}</strong>
-          <span className="path-inline" title={lastExport.path}>{lastExport.path}</span>
-        </div>
-        <div className="actions">
-          <button type="button" className="button secondary small" onClick={() => onShowPath(lastExport.path)}>Show in folder</button>
-          {onOpenPath && <button type="button" className="button secondary small" onClick={() => onOpenPath(lastExport.path)}>Open file</button>}
+      {deleteArmed && onDelete && <div ref={deleteRef} className="clip-popover clip-delete-popover" role="dialog" aria-label="Confirm delete" style={deleteStyle ?? { left: 0, top: 0, visibility: 'hidden' }}>
+        <strong>{file.isVideo ? 'Delete clip and sidecars?' : 'Delete this image?'}</strong>
+        <p className="clip-panel-note">{file.isVideo ? 'The clip and its sidecar audio files move to the Recycle Bin.' : 'The image moves to the Recycle Bin.'}</p>
+        <div className="clip-popover-actions">
+          <button type="button" className="button danger small" onClick={() => void handleDelete()} disabled={deleting}>{deleting ? 'Deleting...' : 'Delete'}</button>
+          <button type="button" className="button ghost small clip-delete-cancel" onClick={() => { setDeleteArmed(false); trashRef.current?.focus(); }} disabled={deleting}>Cancel</button>
         </div>
       </div>}
-
-      <footer className="clip-player-foot">
-        <div className={`clip-foot-status ${status ? `kind-${statusKind}` : ''}`} aria-live="polite">
-          {audioBusy && !status ? <span className="spinner" aria-hidden="true" /> : status && <span className="clip-status-dot" aria-hidden="true" />}
-          <span>{statusText}</span>
-        </div>
-        <div className="clip-player-actions">
-          {onDelete && (deleteArmed ? <>
-            <span className="clip-delete-confirm">Delete clip and sidecars?</span>
-            <button type="button" className="button danger small" onClick={() => void handleDelete()} disabled={deleting}>{deleting ? 'Deleting...' : 'Delete'}</button>
-            <button type="button" className="button ghost small" onClick={() => setDeleteArmed(false)} disabled={deleting}>Cancel</button>
-          </> : <button type="button" className="button secondary small" onClick={() => setDeleteArmed(true)}>Delete</button>)}
-          <button type="button" className="button secondary small" onClick={() => onShowPath(file.path)}>Show in folder</button>
-          <button type="button" className="button secondary small" onClick={onClose}>Close</button>
-        </div>
-      </footer>
     </div>
   </div>;
 }
