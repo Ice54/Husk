@@ -1446,16 +1446,34 @@ kbd {
 /* Clips viewer: dark overlay-style stage, compact single-row dock, right-side
    editing inspector. Fluid sizes use container query units against .clip-player
    so the viewer adapts to the window and Windows display scaling. */
+/* While the clip viewer is open it owns the window: hide the app title bar
+   (window controls + drag strip), notifications and global toasts, and lock
+   background scrolling so no foreign control can overlap the viewer. */
+body.clip-viewer-open {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+body.clip-viewer-open .titlebar,
+body.clip-viewer-open .notifications-panel,
+body.clip-viewer-open .toast-stack { display: none; }
+
 #veil.clip-veil {
+  z-index: 120;
   padding: 16px;
+  overflow: hidden;
+  overscroll-behavior: contain;
   background: rgba(4, 5, 4, 0.84);
   backdrop-filter: blur(4px);
 }
 .clip-player {
   container: clip-player / size;
   position: relative;
-  width: min(1760px, calc(100vw - 32px));
-  height: min(1000px, calc(100vh - 32px));
+  width: min(1760px, 100%);
+  height: min(1000px, 100%);
+  max-width: 100%;
+  max-height: 100%;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1562,9 +1580,11 @@ kbd {
 .clip-player-main {
   flex: 1 1 0;
   min-height: 0;
+  min-width: 0;
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
   background: #0c0d0c;
 }
 .clip-player-main.editing {
@@ -1580,7 +1600,7 @@ kbd {
 .clip-stage {
   position: relative;
   flex: 1 1 0;
-  min-height: 140px;
+  min-height: min(140px, 30cqh);
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -2239,7 +2259,7 @@ kbd {
   .clip-player-sub { font-size: 10px; }
   .clip-player-meta { display: none; }
   .clip-head-close { width: 32px; height: 32px; }
-  .clip-stage { min-height: 120px; }
+  .clip-stage { min-height: min(120px, 30cqh); }
   .clip-stage-nav {
     width: 36px;
     height: 36px;
@@ -2279,6 +2299,49 @@ kbd {
   .clip-dock { padding-top: 6px; padding-bottom: 7px; min-height: 46px; }
   .clip-inspector-head { padding-top: 7px; padding-bottom: 7px; }
   .clip-panel-section { padding: 10px 0; }
+}
+
+@container clip-player (max-height: 460px) {
+  .clip-player-head { gap: 8px; padding-top: 4px; padding-bottom: 4px; }
+  .clip-head-icon { width: 26px; height: 26px; border-radius: 7px; }
+  .clip-head-close { width: 28px; height: 28px; }
+  .clip-player-sub { font-size: 9.5px; }
+  .clip-dock { min-height: 38px; padding-top: 4px; padding-bottom: 5px; }
+  .clip-dock-btn { width: 30px; height: 30px; }
+  .clip-dock-play { width: 30px; height: 30px; }
+  .clip-edit-toggle { width: 30px; height: 30px; padding: 0; }
+  .clip-edit-label { display: none; }
+  .clip-edit-toggle svg { width: 15px; height: 15px; }
+  .clip-stage-play { width: 48px; height: 48px; }
+  .clip-stage-nav { width: 32px; height: 32px; }
+  .clip-inspector-head { padding-top: 5px; padding-bottom: 5px; }
+  .clip-panel-section { padding: 8px 0; gap: 6px; }
+}
+
+@container clip-player (max-width: 420px) {
+  .clip-player-head { gap: 7px; padding: 6px 8px; }
+  .clip-head-icon { width: 28px; height: 28px; }
+  .clip-head-close { width: 30px; height: 30px; }
+  .clip-player-title strong { font-size: 12px; }
+  .clip-stage-nav { width: 32px; height: 32px; }
+  .clip-stage-nav.prev { left: 6px; }
+  .clip-stage-nav.next { right: 6px; }
+  .clip-stage-play { width: 48px; height: 48px; }
+  .clip-dock:not(.clip-dock-image) { gap: 4px 6px; padding: 6px 8px 8px; }
+  .clip-dock-btn { width: 30px; height: 30px; }
+  .clip-dock-play { width: 32px; height: 32px; }
+  .clip-edit-toggle { width: 30px; height: 30px; padding: 0; }
+  .clip-dock-actions { gap: 0; min-width: 0; }
+  .clip-volume-quick { margin-right: 0; }
+  .clip-inspector { width: min(320px, 88%); }
+  .clip-panel-grid,
+  .clip-trim-times,
+  .clip-export-actions { grid-template-columns: minmax(0, 1fr); }
+  .clip-popover { padding: 10px; }
+}
+
+@container clip-player (max-height: 240px) {
+  .clip-stage { min-height: 0; }
 }
 
 /* -------------------------------------------------------- misc legacy */
@@ -2349,8 +2412,8 @@ kbd {
 @media (max-width: 720px) {
   #veil.clip-veil { padding: 0; }
   .clip-player {
-    width: 100vw;
-    height: 100vh;
+    width: 100%;
+    height: 100%;
     border: 0;
     border-radius: 0;
   }

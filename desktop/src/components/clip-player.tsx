@@ -266,6 +266,15 @@ export function ClipPlayer({ file, files, formatBytes, onNavigate, onClose, onSh
     if (file.isVideo) playRef.current?.focus();
   }, [file.path, file.isVideo]);
 
+  // While the viewer is open it owns the whole window: CSS hides the app title
+  // bar, notifications and toasts, and locks background scrolling so nothing
+  // from the surrounding app can draw over the viewer or shrink its bounds.
+  // useLayoutEffect runs before paint so the title bar never flashes on open.
+  useLayoutEffect(() => {
+    document.body.classList.add('clip-viewer-open');
+    return () => { document.body.classList.remove('clip-viewer-open'); };
+  }, []);
+
   useEffect(() => {
     audioRequest.current += 1;
     setPosition(0);
@@ -346,8 +355,8 @@ export function ClipPlayer({ file, files, formatBytes, onNavigate, onClose, onSh
     const bounds = playerRect
       ? { left: playerRect.left, top: playerRect.top, width: playerRect.width, height: playerRect.height }
       : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
-    const width = Math.min(popover?.offsetWidth || fallbackWidth, Math.max(160, bounds.width - 16));
-    const height = Math.min(popover?.offsetHeight || fallbackHeight, Math.max(80, bounds.height - 16));
+    const width = Math.min(popover?.offsetWidth || fallbackWidth, Math.max(0, bounds.width - 16));
+    const height = Math.min(popover?.offsetHeight || fallbackHeight, Math.max(0, bounds.height - 16));
     const rect = anchor?.getBoundingClientRect();
     const anchorCenter = rect ? rect.left + rect.width / 2 : bounds.left + bounds.width / 2;
     const leftViewport = Math.max(bounds.left + 8, Math.min(anchorCenter - width / 2, bounds.left + bounds.width - width - 8));

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-25 (Clip viewer owns the window and stays inside it at any size)
+
+### Changed
+- **Clip viewer hides app chrome while open:** while the Clips viewer/player is mounted, the custom title bar (notification bell, minimize, maximize, close and drag strip), notifications panel and global toast stack are hidden, background page scrolling and its scrollbar are locked, and the viewer sits above all app chrome (`z-index: 120` vs titlebar 80, notifications 90, toasts 100). Window controls and other app elements can no longer draw over, ghost through or steal clicks from the viewer; closing the viewer restores the title bar, notifications and scrolling automatically.
+- **Viewer cannot leave the window:** the player now sizes against the overlay's content box (`min(1760px, 100%)` × `min(1000px, 100%)` with max-width/max-height/min constraints) instead of `100vw`/`100vh`; the main area clips overflow, and stage minimum height scales with viewer height.
+- **Small and extreme window hardening:** new container-query rules for short heights (≤460px and ≤240px) and narrow widths (≤420px) shrink the header, icon, close button, dock buttons, Edit toggle, centre play button and side arrows, hide the Edit label, collapse inspector grids/trim/export actions to one column, narrow the inspector and popovers, and let the stage shrink to zero on very short windows; the full-window ≤720px mode uses `width/height: 100%`; popover placement no longer applies minimum-size floors larger than the player. No backend or IPC changes.
+
+### Verified
+- `npm test` (93 passing), `npm run typecheck`, `npm run build`, and `npm run dist:installer` (fresh Next.js build + Inno Setup 7.1.1; `desktop/release/portable` and `Husk-Setup.exe` rebuilt 2026-12-25).
+- Packaged-app CDP smoke on the portable build with a fresh isolated temp profile and clip fixture: 298/298 checks passed over 20 window size/DPR combinations (3840×2160, 2560×1440, 1920×1080 at 100/125/150/200% DPR, 1536×864@125%, 1366×768, 1280×720@150%, 1280×693, 1024×700, 980×640, 960×540, 800×600, 640×480, 480×360, 360×640, 1280×360, 360×240, 300×300): app title bar/notifications/toasts hidden and below the viewer, old titlebar hit points land on the viewer, backdrop click over the old titlebar area closes and restores chrome, notifications open before the viewer are hidden and restored after close, no page scrollbars, player/header/stage/dock/buttons/centre play/arrows/inspector/mixer/delete popovers all inside the player and viewport, no horizontal overflow, usable stage, close X hit-test and compact-size chrome restoration, zero console errors/exceptions, real settings hash unchanged. Screenshots reviewed. Not verified in this smoke: physical multi-monitor DPI changes beyond CDP device-scale emulation.
+
 ## 2026-12-24 (Clips viewer redesign, right-side edit dock, instant timeline jump)
 
 ### Added
