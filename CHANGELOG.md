@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-28 (Professional repository cleanup and v0.3.0 release)
+
+### Changed
+- **README and contributor docs:** rewrote `README.md` for the current Electron/Next.js app with logo/banner, badges, download links, real app screenshots, feature overview, quick start, backup layout, architecture, build/test instructions, and contributing/security links. Removed stale C# migration, WebView, old-roadmap, and outdated test-count text. Rewrote `CONTRIBUTING.md` for the current stack and IPC boundaries, added `SECURITY.md`, and refreshed `AGENTS.md`/`CLAUDE.md`.
+- **Brand assets and screenshots:** added `docs/assets/logo.svg`, `docs/assets/banner.svg`, `docs/assets/social-preview.svg`, `docs/assets/social-preview.png`, and packaged-app screenshots under `docs/screenshots/` (Home, Library, Restore versions/plan, Settings retention). Screenshots were captured with an isolated temp profile and a disposable six-game sample library; no real save data, usernames, or personal paths are shown.
+- **GitHub templates:** cleaned up the bug report, feature request, and pull request templates and added an issue-template chooser (`config.yml`) linking to downloads, docs, and private vulnerability reporting.
+- **CI and release workflows:** renamed the build workflow to `CI` with read-only permissions, concurrency cancellation, a 45-minute timeout, and 14-day artifact retention. The release workflow now verifies that the tag matches `desktop/package.json`, places portable files at the zip root, generates `SHA256SUMS.txt`, and publishes installer, portable zip, and checksums together.
+- **GitHub repository presentation:** updated the description and topics, disabled the unused Wiki and Projects tabs, enabled private vulnerability reporting, and deleted the old closed test issue #1.
+- **Release:** published `v0.3.0` with `Husk-Setup.exe`, `Husk-portable.zip`, and `SHA256SUMS.txt`.
+
+### Verified
+- `npm test` (93 passing), `npm run typecheck`, and `npm run build`.
+- CI run 52302693155 and Release run 52302785033 succeeded; release `v0.3.0` assets were downloaded and matched `SHA256SUMS.txt`, `Husk-portable.zip` contains `Husk.exe` at its root, and local README link/asset checks passed.
+- Screenshot fixture/profile and temp assets cleaned; real `%AppData%\Roaming\Husk\settings.json` SHA-256 unchanged; no Husk process left running.
+- Not verified: GitHub social preview upload requires the repository settings web UI (`docs/assets/social-preview.png` is ready).
+
 ## 2026-12-28 (Restore confirmations use in-app dialogs)
 
 ### Changed

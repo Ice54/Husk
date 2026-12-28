@@ -205,5 +205,6 @@ How it is used:
 - Date: 2026-12-28
 - Area: docs, .github/, repository presentation, release
 - Request (Ice's words): "clean up this to look professional" (about https://github.com/Ice54/Husk), then "do it" to the proposed cleanup plan.
-- Status: In progress
+- Status: Done
 - Agreed plan: rewrite README and CONTRIBUTING for the current Electron/Next.js app, add real app screenshots from an isolated sample fixture, clean up issue/PR templates and add SECURITY.md, tidy AGENTS.md/CLAUDE.md, update GitHub description/topics and disable unused Wiki/Projects, delete the stale test issue #1, publish tag/release v0.3.0 with installer and portable zip, then verify and push.
+- Result / files changed: see W-021 in `WORK_LOG.md`. Commit `c43c891` (docs/assets, README/CONTRIBUTING/SECURITY/AGENTS/CLAUDE, .github templates/workflows) pushed to `main`; repo metadata/topics updated, Wiki/Projects disabled, private vulnerability reporting enabled, test issue #1 deleted; tag `v0.3.0` pushed and GitHub release published with `Husk-Setup.exe`, `Husk-portable.zip`, and `SHA256SUMS.txt`; CI and Release workflows both passed. Follow-up: upload `docs/assets/social-preview.png` manually in GitHub repository settings (no API); clean-machine installer validation remains open.
