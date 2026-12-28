@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-28 (Restore confirmations use in-app dialogs)
+
+### Changed
+- **Restore confirmations are in-app dialogs:** deleting an older saved version, starting a restore (when confirmation is enabled) and retrying failed components no longer use the browser/Electron `window.confirm` popup. They now use a shared accessible confirmation dialog (`role="alertdialog"`, `aria-modal`, labelled title and message) styled like the rest of Husk, with Cancel focused by default, focus trapping/restoration, Escape/backdrop/Cancel dismissal, a danger button for deleting a version (and for restores that replace existing targets) and a primary button for retry. The `Restore` and `Retry` confirmations still respect the "Confirm before restoring" preference; deleting a saved version always asks. No `window.confirm` calls remain in the renderer. No backend or IPC changes.
+- **Log cleanup:** the stray `W-016` block in `requests/REQUEST_LOG.md` is marked Done (completed as W-016 in `WORK_LOG.md`, duplicate of R-017) and the stale `W-008` work-log lock is noted as released because its slice was completed in W-009/W-010.
+
+### Verified
+- `npm test` (93 passing), `npm run typecheck`, `npm run dist:installer` (fresh Next.js build + Inno Setup 7.1.1; `desktop/release/portable` and `Husk-Setup.exe` rebuilt 2026-12-28).
+- Packaged-app CDP smoke on the portable build with an isolated temp profile and two-version fixture: 32/32 checks passed - dialog semantics/labels/focus for all three prompts, Escape/Cancel/backdrop cancellation with focus restoration and no side effects, confirmed version delete, confirmed real restore with file verification, failure-triggered Retry dialog cancelling and re-running the restore, zero `window.confirm` calls, zero console errors/exceptions, and unchanged real settings hash. Temp fixture/profile/destination and smoke-created safety copies cleaned.
+
 ## 2026-12-25 (Clip viewer owns the window and stays inside it at any size)
 
 ### Changed

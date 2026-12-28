@@ -1,9 +1,18 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import { huskApi } from '@/lib/husk-api';
 
 type RestorePreset = 'full' | 'saves' | 'game' | 'custom';
+
+interface ConfirmPrompt {
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  danger?: boolean;
+  resolve: (confirmed: boolean) => void;
+}
 
 const presetInfo: Array<{ id: RestorePreset; label: string; hint: string }> = [
   { id: 'full', label: 'Full backup', hint: 'Programs, game files, launcher manifests, and all data' },
@@ -103,10 +112,21 @@ export function RestoreView({
   const [restoreLog, setRestoreLog] = useState<string[]>([]);
   const [result, setResult] = useState<HuskRestoreResult | null>(null);
   const [lastPayload, setLastPayload] = useState<HuskRestoreRequest | null>(null);
+  const [confirmPrompt, setConfirmPrompt] = useState<ConfirmPrompt | null>(null);
 
   const includePrimary = preset === 'full' || preset === 'game' || preset === 'custom';
   const includeData = preset === 'full' || preset === 'saves' || preset === 'custom';
   const confirmRestore = settings?.preferences.confirmRestore !== false;
+
+  function askConfirm(prompt: Omit<ConfirmPrompt, 'resolve'>): Promise<boolean> {
+    return new Promise((resolve) => setConfirmPrompt({ ...prompt, resolve }));
+  }
+
+  function answerConfirm(confirmed: boolean) {
+    const pending = confirmPrompt;
+    setConfirmPrompt(null);
+    pending?.resolve(confirmed);
+  }
 
   useEffect(() => {
     if (!settings) return;
@@ -351,7 +371,13 @@ export function RestoreView({
 
   async function removeVersion(root: string, version: HuskBackupVersion) {
     if (version.latest) return;
-    if (!window.confirm(`Delete the saved version from ${formatWhen(version.date)}? This removes that copy from the backup drive and cannot be undone.`)) return;
+    const confirmed = await askConfirm({
+      title: 'Delete saved version?',
+      message: `Delete the saved version from ${formatWhen(version.date)}? This removes that copy from the backup drive and cannot be undone.`,
+      confirmLabel: 'Delete version',
+      danger: true,
+    });
+    if (!confirmed) return;
     try {
       await huskApi.deleteBackupVersion({ itemRoot: root, versionDirectory: version.directory });
       await loadVersions(root);
@@ -440,7 +466,13 @@ export function RestoreView({
       const prompt = `Restore ${plan.totals.components} component(s) from ${plan.totals.items} backup item(s) ${where}?`
         + (plan.totals.conflicts ? ` ${plan.totals.conflicts} existing target(s) will be replaced or merged.` : '')
         + (safety ? ' Safety copies of replaced data will be made first.' : ' Safety copies are off.');
-      if (!window.confirm(prompt)) return;
+      const confirmed = await askConfirm({
+        title: 'Start restore?',
+        message: prompt,
+        confirmLabel: 'Restore',
+        danger: plan.totals.conflicts > 0,
+      });
+      if (!confirmed) return;
     }
     await runRestore(buildPayload());
   }
@@ -469,7 +501,15 @@ export function RestoreView({
     }
     if (selections.length === 0) return;
     const payload: HuskRestoreRequest = { ...lastPayload, selections };
-    if (confirmRestore && !window.confirm(`Retry ${selections.reduce((sum, selection) => sum + (selection.components?.length || 0), 0)} failed component(s)?`)) return;
+    if (confirmRestore) {
+      const count = selections.reduce((sum, selection) => sum + (selection.components?.length || 0), 0);
+      const confirmed = await askConfirm({
+        title: 'Retry failed components?',
+        message: `Retry ${count} failed component(s)?`,
+        confirmLabel: 'Retry',
+      });
+      if (!confirmed) return;
+    }
     await runRestore(payload);
   }
 
@@ -789,5 +829,14 @@ export function RestoreView({
         </div>)}
       </div>}
     </section>}
+
+    {confirmPrompt && <ConfirmDialog
+      title={confirmPrompt.title}
+      message={confirmPrompt.message}
+      confirmLabel={confirmPrompt.confirmLabel}
+      danger={confirmPrompt.danger}
+      onConfirm={() => answerConfirm(true)}
+      onCancel={() => answerConfirm(false)}
+    />}
   </div>;
 }

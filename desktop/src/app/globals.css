@@ -805,6 +805,9 @@ button.lnk { padding: 0; border: 0; background: transparent; font: inherit; text
 .dialog-head h2 { font: 600 21px/1.2 var(--display); }
 .dialog-head p { margin-top: 5px; font-size: 12px; line-height: 1.5; }
 .dialog-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.confirm-dialog { width: min(480px, 100%); }
+.confirm-dialog .dialog-head p { user-select: text; overflow-wrap: anywhere; }
+.confirm-dialog-actions { justify-content: flex-end; }
 .panel-close {
   width: 28px;
   height: 28px;
