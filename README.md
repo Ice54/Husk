@@ -1,37 +1,57 @@
-# Husk
+<div align="center">
+  <img src="docs/assets/logo.svg" alt="Husk logo" width="88" height="88" />
+  <h1>Husk</h1>
+  <p><strong>Back up and restore your entire PC gaming setup.</strong><br />
+  Games, saves, emulators, ROMs, and clips in one plain-folder backup.</p>
+  <p>
+    <a href="https://github.com/Ice54/Husk/actions/workflows/build.yml"><img src="https://github.com/Ice54/Husk/actions/workflows/build.yml/badge.svg?branch=main" alt="Build status" /></a>
+    <a href="https://github.com/Ice54/Husk/releases/latest"><img src="https://img.shields.io/github/v/release/Ice54/Husk?label=release&color=d9a25a" alt="Latest release" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/Ice54/Husk?color=d9a25a" alt="MIT license" /></a>
+    <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-2c312b" alt="Windows 10 and 11" />
+  </p>
+  <img src="docs/assets/banner.svg" alt="Husk - local game backup for Windows" width="100%" />
+</div>
 
-Husk backs up and restores a Windows PC gaming setup: installed games, save data, emulators, ROMs, and recorded clips. Backups are plain folders you can browse in Explorer.
+## Download
 
-Windows 10/11, 64-bit. Use `Husk-Setup.exe` from Releases or the portable build. The desktop app uses the Electron/Chromium runtime; the Windows installer (Inno Setup) installs the portable desktop app. Legacy `GameVault` data is still migrated to `%AppData%\Husk`.
+Get the latest build from **[Releases](https://github.com/Ice54/Husk/releases/latest)**:
 
-> **Project status:** the desktop app in `desktop/` is the primary target: 5-destination navigation (Home, Library incl. Clips tab, Backups, Activity, Settings), versioned backup history with configurable retention, version-aware staged restore (presets, per-component versions, plan/conflict/safety preview, structured results), clip playback with multi-track audio, per-track volume controls, trim/frame export, pause/resume/cancel, activity log, settings with preferences/automatic backups/updates/retention, local sanitized diagnostics zip bundles and issue reports, in-app notifications, custom window chrome, and a Windows installer plus portable package.
+- **`Husk-Setup.exe`** - Windows installer.
+- **`Husk-portable.zip`** - extract and run `Husk.exe`; nothing to install.
 
-## What Husk does
+Husk runs on 64-bit Windows 10 and 11. Builds are currently unsigned, so Windows SmartScreen may show a warning the first time you launch the app.
 
-- Detects PC games and saves from Steam, Epic, GOG, Ubisoft Connect, EA, and other launchers.
-- Detects Minecraft launchers, itch.io games, emulators and their settings, ROMs, and game clips.
-- Backs up everything in one action or lets you select individual items.
-- Keeps dated backup versions per item. By default the latest **3** versions are kept; change it in **Settings → Versions & retention** (keep any number from 1 to 100, latest only, or keep all), pin versions you never want pruned, or delete old versions manually. Pruning happens only after a successful backup and never removes the current version, pinned versions, or the last remaining version.
-- Restores by item, component, and version: use presets (full, saves & settings, game files/primary, custom), pick individual components, override the version for a specific component, preview the dry-run plan with targets/conflicts/safety copies, and choose merge or replace conflict behavior. Safety copies are made before overwriting or deleting; restoring does not delete backup versions unless you explicitly opt in.
-- Supports pause, resume, and cancel for transfers.
-- Shows NVIDIA ShadowPlay recordings in a themed gallery/viewer with a separate trim and frame-capture editor. When FFmpeg is available, embedded audio streams and recognized matching mic/game/Discord sidecar files are mixed together for playback. Originals are not changed.
-- Caches scan results so later launches can show the last library immediately. Scan work is serialized and low priority; game-library changes and drive changes refresh detection, with a full cache refresh at least daily.
+## Screenshots
 
-## Verify a backup
+| Home | Library |
+| --- | --- |
+| ![Home screen](docs/screenshots/home.png) | ![Library screen](docs/screenshots/library.png) |
+| **Restore** | **Versions & retention** |
+| ![Restore versions and plan](docs/screenshots/restore.png) | ![Version retention settings](docs/screenshots/settings.png) |
 
-New backup items include a compressed `_integrity.jsonl.gz` inventory containing relative file paths and sizes. Enable **Deep verify new backups (SHA-256)** to also record per-file hashes. On **Backups → Restore**, select one or more backups and choose **Verify selected**; enable deep verification to check hashes when the backup recorded them. Verification is read-only and reports missing files, size changes, hash mismatches, unsafe paths, and incomplete manifests. Legacy backups without hashes fall back to inventory/size checks.
+Screenshots show Husk with a disposable sample library.
 
-## Error reports
+## Features
 
-If something goes wrong, **Settings → System → Preview problem report…** builds a concise GitHub issue template plus a local, sanitized diagnostics bundle (`.zip` with `report.md`, optional `husk.log`, `diagnostics.json`, `settings-summary.json`, `README.txt`, and an optional screenshot; usernames, paths, destinations, keys, and secret-like values are redacted). Save the zip under `%AppData%\Husk\reports\`, then open a prefilled GitHub issue for `Ice54/Husk` and drag the zip into the issue (GitHub cannot attach files from a URL). Nothing is uploaded automatically.
+- **One backup for your whole setup.** Scan games and saves from Steam, Epic, GOG, Ubisoft Connect, EA, Xbox, Rockstar, Minecraft launchers, itch.io, and custom folders, plus known emulators, ROM folders, and NVIDIA/Game Bar/manual clip folders. Check what you want in Library, then back it up in one action.
+- **Versioned backups with configurable retention.** Every successful backup adds a dated version. Keep the latest 3 by default, change the count from 1 to 100, keep only the latest, or keep everything. Pin versions you never want pruned, or delete old ones manually. Pruning runs only after a successful backup and never removes the current version, pinned versions, or the last remaining version.
+- **Version-aware restore.** Restore by item, component, and version. Use presets (full backup, saves & settings, game files/primary, custom), pick individual components, and override the version for a specific component. Preview targets, conflicts, and safety copies before anything is written, and choose merge or replace conflict behavior. Safety copies are made before overwriting or deleting, and backup versions are kept unless you explicitly opt in to cleanup.
+- **Read-only verification.** New backups include a compressed `_integrity.jsonl.gz` inventory. Enable deep SHA-256 hashing for new backups, then use **Verify selected** on the Restore page to check one or more backups. Verification reports missing files, size changes, hash mismatches, unsafe paths, and incomplete manifests.
+- **Clip viewer and editor.** Browse ShadowPlay recordings and screenshots in a themed gallery. When FFmpeg is available, embedded audio streams and matching mic/game/Discord sidecar files are mixed for playback, with per-track volume controls. Trim exports, frame captures, and playback all leave the original files untouched.
+- **Scheduled backups.** Run backups daily, weekly, biweekly, monthly, or at a custom interval, with per-type and per-item overrides. Husk can also keep a fresh latest copy and optionally register a Windows Task Scheduler task that runs when the app is closed.
+- **Local-first and private.** No account and no telemetry. Settings, logs, caches, and diagnostics stay under `%AppData%\Husk`. Network access is used only for optional cover art, the GitHub release check, and an FFmpeg download after you consent.
+- **Built-in problem reports.** If something goes wrong, preview a concise GitHub issue and save a local sanitized diagnostics zip. Usernames, paths, destinations, keys, and secret-like values are redacted; nothing is uploaded automatically.
 
-## Using Husk
+## Quick start
 
-1. On **Home**, select a destination drive or choose **Another folder** (including a network share).
-2. Open **Library** (Games / Emulators / ROMs / Clips) to tick items, then go to **Backups → Back up** and start the backup. Each successful backup adds a new dated version; old unpinned versions are pruned according to **Settings → Versions & retention** (default: keep latest 3).
-3. On **Backups → Restore**, select backups, choose a preset or individual components and versions, review the plan preview, then start the restore. Use **Verify selected** first when you want to check a backup.
+1. Launch Husk and choose a backup destination: an internal or removable drive, or another folder (including a network share).
+2. Open **Library** and tick the games, emulators, ROMs, and clip folders you want to protect.
+3. Open **Backups -> Back up** and start the backup. Each successful backup creates a new dated version.
+4. To restore, open **Backups -> Restore**, select one or more backups, choose components and versions, review the plan, and start the restore. Use **Verify selected** first when you want to check a backup.
 
 ## Backup layout
+
+Backups are ordinary folders you can browse in Explorer:
 
 ```text
 Husk\
@@ -42,22 +62,30 @@ Husk\
   Clips\<game>\files\           recordings, screenshots, and matched audio files
 ```
 
-Each backup item has a `manifest.json` used by Restore, an `_about.txt`, and the integrity inventory. Everything else is ordinary files. Older dated versions of an item live in a sibling `.husk-history\<versionId>` folder; in-progress writes stage in `.husk-work\<versionId>` and are promoted only when complete. The newest version always stays in the legacy-compatible item folder, so existing readers and Explorer browsing continue to work. Husk also reads legacy `GameVault` backup folders and manifests.
+Each item has a `manifest.json` used by restore, an `_about.txt`, and the integrity inventory. The newest version stays in the item folder, so existing readers and Explorer browsing keep working. Older dated versions live in a sibling `.husk-history\<versionId>` folder; in-progress writes stage in `.husk-work\<versionId>` and are promoted only when complete. Husk also reads legacy `GameVault` backup folders and `%AppData%\GameVault` settings.
 
-## Repository map
+## Architecture
+
+Husk is a local Windows desktop app built with Electron and a statically exported Next.js/React UI:
 
 ```text
-desktop/       Next.js/React + Electron/Node desktop target (primary)
-requests/     Frontend-to-backend API request queue and request/work logs
-.github/      Build and release workflows
-HISTORY.md     Complete project history and timeline (old C# app -> desktop port)
+desktop/src/             React renderer (UI only; talks to the backend through window.husk)
+desktop/electron/        Electron main process, preload bridge, and local Node services
+desktop/scripts/         Packaging and installer scripts
+desktop/installer/       Inno Setup installer definition
+desktop/API.md           Typed window.husk contract, events, and local data files
+docs/                    Repository images and screenshots
+requests/                Development request queue and work logs
+.github/                 CI, release workflow, and issue/PR templates
+HISTORY.md               Long-form project history and timeline
+CHANGELOG.md             User-facing change log
 ```
 
-The desktop target is separate: `desktop/src/` is the React renderer only; `desktop/electron/` is the local Node process behind a context-isolated preload IPC bridge. Keep UI-only work in the renderer. If a UI needs backend behavior, add a request to [`requests/FRONTEND_BACKEND.md`](requests/FRONTEND_BACKEND.md) with the proposed contract and acceptance criteria. The full typed IPC contract, events, and local data files are documented in [`desktop/API.md`](desktop/API.md); boundary tests enforce that `desktop/src/` never imports Node/Electron/backend code. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+The renderer never imports Node, Electron, or native modules. Context isolation stays on, `nodeIntegration` stays off, and every backend capability goes through the typed `window.husk` API declared in `desktop/src/types/husk.d.ts` and exposed by `desktop/electron/preload.cjs`. See [`desktop/API.md`](desktop/API.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md) for the boundary rules and development workflow.
 
-## Build and test
+## Build from source
 
-The desktop app is the primary build (requires Node.js 22.12 or newer):
+Requires Node.js 22.12 or newer. Building the installer also requires Inno Setup 6 or 7 on `PATH` (or `ISCC` set to its executable).
 
 ```powershell
 cd desktop
@@ -65,55 +93,20 @@ npm ci
 npm test
 npm run typecheck
 npm run build
-npm run dist:portable      # desktop/release/Husk-portable-<version>-<stamp>
-npm run dist:installer     # desktop/release/Husk-Setup.exe + desktop/release/portable (needs Inno Setup 6/7)
+npm run dist:portable      # portable app under desktop/release/
+npm run dist:installer     # desktop/release/Husk-Setup.exe + desktop/release/portable
 ```
 
-CI installs, type-checks, and builds the desktop target (tests, typecheck, build, portable package, installer) on `windows-latest` for pushes and pull requests, and for `v*` tags.
+CI runs the tests, type-check, static build, portable package, installer build, and production dependency audit on `windows-latest` for pushes and pull requests. Pushing a `v*` tag runs the release workflow and publishes the installer and portable zip.
 
-**Checks run so far:** `npm test` (85 passing, including retention, restore-plan, error-report, scheduler, notifications, updates, admin, and boundary tests) and `npm run typecheck` pass for `desktop/`; `npm run build` passes; `npm run dist:installer` produces the Windows installer after a fresh UI build (validated by a silent install to a temp folder); a real end-to-end backup+restore ran on the owner data (Epic game, mGBA emulator, clip folder, a small GBA ROM, and a real 5-16 GB Switch ROM with matching restored size).
+## Contributing
 
-## Desktop app
+Contributions, bug reports, and launcher/emulator detection requests are welcome. Start with [`CONTRIBUTING.md`](CONTRIBUTING.md), open an issue using the templates, and report security problems privately as described in [`SECURITY.md`](SECURITY.md).
 
-The Windows desktop target lives in `desktop/`. It uses a statically exported Next.js App Router UI, React, and an Electron shell. Electron's main process runs the local Node backend; the renderer has no direct Node access and uses a narrow preload bridge. The app remains local-first and does not upload game or save files. The UI has 5 destinations (Home, Library with Games/Emulators/ROMs/Clips tabs, Backups with Back up/Restore tabs, Activity, Settings), a semantic token layer for theming, Segoe UI Variable typography, auto-dismissing transient status messages, and a sidebar indicator for active backup/restore jobs. The window is frameless with integrated top-right controls (style B), and in-app notifications cover backup/restore outcomes, new library items, admin permission needs, updates, and scheduled runs. Settings includes Preferences, Versions & retention (default keep latest 3; any count 1–100, latest only, keep all, pin/delete versions), Backup schedule (daily/weekly/biweekly/monthly/custom with per-type and per-item overrides, dated versions per item, optional run-when-closed Windows Task Scheduler), Library & art, System (FFmpeg, updates, diagnostics bundle reports, administrator explanation/restart, data folder), and About.
-
-The target connects to local settings migration/persistence, destination selection, fixed/removable drive listing, backup discovery, read-only backup verification, cached scanning for games, emulators, ROMs and clips (Steam, Epic, GOG/Ubisoft/EA registry entries, known game folders, Minecraft/Prism/CurseForge, itch.io, custom folders, general save-folder matching, emulator program/settings folders, console ROM roots), backup writing for all four kinds, and restore to original or custom locations (including Steam library/`appmanifest` and Epic manifest handling, emulator program/settings split, and a `Documents\Husk ROMs` fallback when an original ROM drive is missing). The Library page mirrors the classic cover grid (provider/console/franchise grouping, search, art, detail modal) with Clips as a Library tab. Clip playback, multi-track audio mixing, per-track volume controls, trim/frame export, pause/cancel, version-aware restore with dry-run planning and safety copies, the activity log, and the Settings (retention, SteamGridDB key, art cache, folders, diagnostics bundle reports) are ported as well.
-
-### Migration checklist
-
-1. ~~Port game detection.~~ Steam (registry + library VDF + manifests), Epic manifests, GOG/Ubisoft/EA registry entries, well-known game folders, Minecraft/Prism/CurseForge/itch.io, Steam userdata saves, general save-folder matching, and custom folders are ported. Emulator, ROM and clip scanning are ported too; cache invalidation checks still need review.
-2. ~~Port restore and legacy GameVault restore compatibility; keep copy operations cancellable, resumable, and low-priority.~~ Restore for games, emulators, ROMs and clips is ported with original/custom targets, Steam and Epic manifest handling, emulator program/settings separation, a Documents ROM fallback and safety copies. Resume and low-priority I/O are still open; cancellation is wired through the IPC job.
-3. ~~Port the compressed integrity inventory and read-only verification, including legacy behavior.~~ Backup discovery, read-only verification, and inventory writing on new backups are ported; verification is a separate read-only action and its state is not stored in the manifest.
-4. ~~Port multi-track clip playback, sidecar matching, trim/frame capture, and FFmpeg consent/download behavior.~~ Clip playback/editing, FFmpeg download/decline/failure paths, and per-track volume controls are ported.
-5. ~~Add progress, pause/cancel, logging, settings, and safe IPC validation for every backend operation.~~ These are ported (progress/pause/cancel for backup/restore, activity log, settings, typed IPC validation).
-6. Add migration tests and disposable-folder end-to-end tests, then compare output against the legacy C# output on the same disposable data (the C# app is gone from the repo; compare against previously recorded expected layouts).
-7. Decide whether to code-sign the Windows installer; unsigned builds may trigger SmartScreen warnings.
-
-## Roadmap
-
-### First: validate reliability
-
-- Test a small backup to a disposable destination, verify it, restore it, and compare the restored files.
-- Verify a missing file, a changed-size file, an incomplete/corrupt inventory, and a legacy backup without an inventory.
-- Measure the extra metadata walk used to generate inventories, especially on a slow NAS or a backup with many small files.
-- Test real recordings with multiple embedded audio streams and matching sidecar tracks. Check synchronization, seeking, mute/volume, FFmpeg download/decline/failure, and trimmed exports.
-- Run the installer on a clean Windows machine; confirm the installed app launches and uninstall behavior works.
-
-### Then: improve user value
-
-- Add dated save-file versions and retention so a bad sync or corrupted save does not replace the only good copy.
-- Add a restore preview/conflict report and per-item restore progress.
-- Consider scheduled backups and bundling small files for slow network destinations, after measuring current performance.
-
-### Before a broad release
-
-- Test the UI and bridge on real Windows machines; CI compilation alone does not validate WebView behavior.
-- Decide whether to code-sign the executable and installer; unsigned builds may trigger SmartScreen warnings.
-- Keep `README.md`, `CONTRIBUTING.md`, `CLAUDE.md`, and `CHANGELOG.md` consistent with actual behavior.
-
-## Network use and privacy
-
-Husk uses the network for optional cover art, FFmpeg downloads after consent. It has no telemetry. Scan caches and logs are stored locally under `%AppData%\Husk`.
+- [`CHANGELOG.md`](CHANGELOG.md) - user-facing changes by date
+- [`HISTORY.md`](HISTORY.md) - complete project history and timeline
+- [`requests/REQUEST_LOG.md`](requests/REQUEST_LOG.md) and [`requests/WORK_LOG.md`](requests/WORK_LOG.md) - development request and work logs
+- [`desktop/API.md`](desktop/API.md) - frontend/backend IPC contract
 
 ## License
 

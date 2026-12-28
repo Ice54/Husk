@@ -1,11 +1,21 @@
 ---
 name: Feature request
-about: A launcher, emulator, or feature you want supported
+about: Suggest a launcher, emulator, workflow, or feature Husk should support
 labels: enhancement
 ---
 
-**What do you want Husk to do**
+## What do you want Husk to do
 
-**Where do the files live** (for a new launcher/emulator: install path, save path, config path)
+<!-- Describe the workflow or capability and why it would help. -->
 
-**Anything else**
+## Where the files live
+
+<!-- For a new launcher/emulator/ROM system: install path, save path, config path. Use generic placeholders rather than personal paths. -->
+
+## Alternatives or workarounds
+
+<!-- Anything you have tried, or how other tools handle it. -->
+
+## Anything else
+
+<!-- Screenshots, examples, or extra context. -->

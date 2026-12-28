@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Download Husk
+    url: https://github.com/Ice54/Husk/releases/latest
+    about: Get the latest installer or portable build.
+  - name: Read the documentation
+    url: https://github.com/Ice54/Husk#readme
+    about: Features, screenshots, backup layout, build instructions, and troubleshooting.
+  - name: Report a security vulnerability
+    url: https://github.com/Ice54/Husk/security/advisories/new
+    about: Report security issues privately. Please do not open a public issue.

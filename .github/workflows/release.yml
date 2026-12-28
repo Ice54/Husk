@@ -1,4 +1,4 @@
-name: release
+name: Release
 
 on:
   push:
@@ -9,20 +9,31 @@ permissions:
 
 jobs:
   release:
+    name: Publish Windows release
     runs-on: windows-latest
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: desktop
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: desktop/package-lock.json
+      - name: Verify tag matches package version
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ("v$version" -ne "${{ github.ref_name }}") {
+            throw "Tag ${{ github.ref_name }} does not match desktop/package.json version $version."
+          }
       - name: Install Node dependencies
         run: npm ci
-      - name: Test Node services
+      - name: Run tests
         run: npm test
       - name: Type-check Next.js app
         run: npm run typecheck
@@ -31,13 +42,22 @@ jobs:
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup -y --no-progress
-      - name: Build installer
+      - name: Build installer and portable package
         run: npm run dist:installer
       - name: Zip portable build
         shell: pwsh
-        run: Compress-Archive -Path release/portable -DestinationPath release/Husk-portable.zip -CompressionLevel Optimal
+        run: Compress-Archive -Path release/portable/* -DestinationPath release/Husk-portable.zip -CompressionLevel Optimal
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          $lines = @('release/Husk-Setup.exe', 'release/Husk-portable.zip') | ForEach-Object {
+            $name = Split-Path $_ -Leaf
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $_).Hash.ToLowerInvariant()
+            "$hash  $name"
+          }
+          [System.IO.File]::WriteAllLines((Join-Path (Get-Location) 'release/SHA256SUMS.txt'), $lines)
       - name: Publish release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" release/Husk-Setup.exe release/Husk-portable.zip --generate-notes --title "Husk $GITHUB_REF_NAME"
+        run: gh release create "$GITHUB_REF_NAME" release/Husk-Setup.exe release/Husk-portable.zip release/SHA256SUMS.txt --verify-tag --generate-notes --title "Husk $GITHUB_REF_NAME"

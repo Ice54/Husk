@@ -1,24 +1,36 @@
 ---
 name: Bug report
-about: Something broke or backed up/restored wrong
+about: Something broke, crashed, or backed up/restored incorrectly
 labels: bug
 ---
 
-**What happened**
+## What happened
 
-**What you expected**
+<!-- A clear description of the problem. -->
 
-**Steps to reproduce**
+## What you expected
+
+<!-- What should have happened instead. -->
+
+## Steps to reproduce
+
 1.
 2.
+3.
 
-**Diagnostics bundle (recommended)**
-Generate one in Husk under **Settings → System → Preview problem report…**, then click **Save diagnostics .zip** (or **Open GitHub issue**). Drag the `husk-diagnostics-*.zip` file into this issue. Paths, usernames, and secrets are redacted before preview; nothing is uploaded automatically.
+## Diagnostics bundle (recommended)
 
-**Details**
+In Husk, open **Settings -> System -> Preview problem report...**, then click **Save diagnostics .zip** (or **Open GitHub issue**). Drag the `husk-diagnostics-*.zip` file into this issue. Paths, usernames, destinations, keys, and secret-like values are redacted before preview; nothing is uploaded automatically. Please do not paste real save paths or secrets into the issue text.
+
+## Environment
+
 - Husk version / commit:
 - Windows version:
-- Backup destination (local drive, USB, NAS, network share):
-- Launcher / emulator involved (Steam, Epic, Prism, Dolphin, ...):
+- Install type: installer / portable
+- Backup destination: local drive / USB / NAS / network share / other
+- Launcher or emulator involved (Steam, Epic, Prism, Dolphin, ...):
+- FFmpeg available: yes / no / not sure
 
-**Screenshots / extra notes**
+## Screenshots or extra notes
+
+<!-- Optional. Do not include personal information or private file paths. -->

@@ -1,4 +1,4 @@
-name: build
+name: CI
 
 on:
   push:
@@ -6,22 +6,33 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  next-desktop:
+  build:
+    name: Test, build, and package
     runs-on: windows-latest
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: desktop
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: desktop/package-lock.json
       - name: Install Node dependencies
         run: npm ci
-      - name: Test Node services
+      - name: Run tests
         run: npm test
       - name: Type-check Next.js app
         run: npm run typecheck
@@ -34,13 +45,17 @@ jobs:
         run: npm run dist:portable
       - name: Build Windows installer
         run: npm run dist:installer
-      - uses: actions/upload-artifact@v4
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
         with:
           name: Husk-Setup
           path: desktop/release/Husk-Setup.exe
-      - uses: actions/upload-artifact@v4
+          retention-days: 14
+      - name: Upload portable artifact
+        uses: actions/upload-artifact@v4
         with:
           name: Husk-portable
           path: desktop/release/portable/
+          retention-days: 14
       - name: Audit production dependencies
         run: npm audit --omit=dev
