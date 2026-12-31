@@ -128,7 +128,7 @@ export function ErrorReportDialog({ onClose, onMessage }: {
           <h2 id="report-dialog-title">Report a problem</h2>
           <p className="muted">Review this issue text first. Nothing is sent automatically; Husk saves a sanitized diagnostics zip locally for you to attach on GitHub.</p>
         </div>
-        <button type="button" className="panel-close" aria-label="Close report dialog" onClick={onClose}>✕</button>
+        <button type="button" className="panel-close" aria-label="Close report dialog" title="Close report dialog" onClick={onClose}>✕</button>
       </div>
 
       <div className="report-controls">

@@ -30,7 +30,9 @@ All backend calls are `ipcRenderer.invoke` calls exposed through `contextBridge`
 | `addLibraryFolder(kind, folder)` | kind: `games \| emulators \| roms \| clips` | Updated `settings.folders`. |
 | `removeLibraryFolder(kind, folder)` | same | Updated `settings.folders`. |
 
-`HuskPreferences`: `{ theme: 'dark', startupPage: HuskPage \| 'remember', lastPage: HuskPage, backupIncludeGame: boolean, backupIncludeSaves: boolean, backupDeepVerify?: boolean, restoreSafety: boolean, confirmRestore: boolean, autoCheckUpdates: boolean }`.
+`HuskPreferences`: `{ theme: 'dark' \| 'obsidian' \| 'alabaster', themeSource?: 'default' \| 'user' \| 'suite', startupPage: HuskPage \| 'remember', lastPage: HuskPage, backupIncludeGame: boolean, backupIncludeSaves: boolean, backupDeepVerify?: boolean, restoreSafety: boolean, confirmRestore: boolean, autoCheckUpdates: boolean }`.
+
+Theme ids: `dark` (Husk Amber, default), `obsidian` (PowerTools Obsidian), and `alabaster` (PowerTools Alabaster). Choosing a theme in Settings sets `themeSource: 'user'`; existing saved choices always win. On first run, Husk reads the shared PowerTools all-tools installer file `%APPDATA%\PowerTools\suite-theme.json` (`husk-amber` → `dark`, `powertools-obsidian` → `obsidian`, `powertools-alabaster` → `alabaster`) and stores `themeSource: 'suite'`, following later suite-file updates until the user picks a theme in Husk.
 
 `HuskRetention`: `{ mode: 'count' \| 'all', keep: number }`. Retention is applied per backup item only after a successful (`good`) backup: the new copy becomes the current latest version in the legacy-compatible item folder, the previous latest is archived under `.husk-history/<versionId>`, and older unpinned versions beyond the configured limit are pruned. Pinned versions, the current version, and the last remaining version are never deleted. Restoring does not prune versions unless the request sets `deleteAfterRestore: true`.
 

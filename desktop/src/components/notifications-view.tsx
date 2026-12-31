@@ -1,5 +1,8 @@
 'use client';
 
+import { useEffect } from 'react';
+import { useScrollLock } from '@/lib/use-dialog';
+
 export interface HuskToast {
   id: string;
   kind?: string;
@@ -32,13 +35,22 @@ export function NotificationsPanel({
   onClear: () => void;
   onAction: (entry: HuskNotification) => void;
 }) {
+  useScrollLock();
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); onClose(); }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   return <div className="notifications-panel" role="dialog" aria-label="Notifications">
     <div className="notifications-head">
       <strong>Notifications</strong>
       <div className="notifications-head-actions">
         <button type="button" className="button secondary small" onClick={onMarkAllRead} disabled={!entries.some((entry) => !entry.read)}>Mark all read</button>
         <button type="button" className="button secondary small" onClick={onClear} disabled={entries.length === 0}>Clear</button>
-        <button type="button" className="panel-close" aria-label="Close notifications" onClick={onClose}><CloseGlyph /></button>
+        <button type="button" className="panel-close" aria-label="Close notifications" title="Close notifications" onClick={onClose}><CloseGlyph /></button>
       </div>
     </div>
     {entries.length === 0
@@ -69,7 +81,7 @@ export function ToastStack({ toasts, onDismiss }: { toasts: HuskToast[]; onDismi
         {toast.title && <strong>{toast.title}</strong>}
         <span>{toast.message}</span>
       </div>
-      <button type="button" className="toast-close" aria-label="Dismiss" onClick={() => onDismiss(toast.id)}><CloseGlyph /></button>
+      <button type="button" className="toast-close" aria-label="Dismiss notification" title="Dismiss" onClick={() => onDismiss(toast.id)}><CloseGlyph /></button>
     </div>)}
   </div>;
 }

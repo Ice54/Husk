@@ -4,7 +4,9 @@
   "private": true,
   "description": "Husk Windows desktop app: Next.js UI with a local Node/Electron backend",
   "main": "electron/main.cjs",
-  "engines": { "node": ">=22.12.0" },
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "postinstall": "node node_modules/electron/install.js",
     "dev": "node scripts/dev.cjs",
@@ -25,6 +27,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "electron": "^45.7.0",
+    "resedit": "^1.7.2",
     "typescript": "^7.0.2"
   }
 }

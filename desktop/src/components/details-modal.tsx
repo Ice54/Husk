@@ -45,7 +45,7 @@ export function DetailsModal({ title, tag, art, info, rowsHeading, rows, rowsEmp
         <div><span className="tag">{tag}</span></div>
         <div className="kv">{info.map((row) => <span key={row.label} className="kv-row" style={{ display: 'contents' }}>
           <span>{row.label}</span>
-          <span>{row.onOpen ? <button type="button" className="lnk" onClick={row.onOpen}>{row.value}</button> : row.value}</span>
+          <span>{row.onOpen ? <button type="button" className="lnk" title={row.value} onClick={row.onOpen}>{row.value}</button> : row.value}</span>
         </span>)}</div>
         <div className="scroll">
           <div className="sub">{rowsHeading}</div>

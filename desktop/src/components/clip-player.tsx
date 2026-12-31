@@ -1066,7 +1066,7 @@ export function ClipPlayer({ file, files, formatBytes, onNavigate, onClose, onSh
       {mixerOpen && file.isVideo && <div ref={mixerRef} className="clip-popover clip-mixer" role="dialog" aria-label="Audio mixer" style={mixerStyle ?? { left: 0, top: 0, visibility: 'hidden' }}>
         <div className="clip-popover-head">
           <strong>Audio mixer</strong>
-          <button type="button" className="clip-dock-btn small" aria-label="Close audio mixer" onClick={() => closeMixer(true)}><CloseIcon /></button>
+          <button type="button" className="clip-dock-btn small" aria-label="Close audio mixer" title="Close audio mixer" onClick={() => closeMixer(true)}><CloseIcon /></button>
         </div>
         <AudioLevels
           audio={audio}

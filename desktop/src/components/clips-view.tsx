@@ -1,11 +1,18 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { CoverGrid, type CoverEntry } from '@/components/cover-grid';
 import { ClipPlayer } from '@/components/clip-player';
 import { DetailsModal, type DetailRow } from '@/components/details-modal';
 import { clipArt } from '@/lib/library';
 import { huskApi } from '@/lib/husk-api';
+import { plural } from '@/lib/plural';
+
+function SearchClear({ onClick }: { onClick: () => void }) {
+  return <button type="button" className="field-clear" aria-label="Clear search" title="Clear search (Esc)" onClick={onClick}>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>
+  </button>;
+}
 
 export function ClipsView({ clips, scanning, scanStage, formatBytes, selection, onToggle, onToggleMany, onRescan, onAddFolder, onOpenPath, onShowPath, onMessage, embedded = false }: {
   clips: HuskClipGroup[];
@@ -23,19 +30,35 @@ export function ClipsView({ clips, scanning, scanStage, formatBytes, selection, 
   embedded?: boolean;
 }) {
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [modal, setModal] = useState<string | null>(null);
   const [player, setPlayer] = useState<HuskClipFile | null>(null);
   const [files, setFiles] = useState<HuskClipFile[]>([]);
   const [loading, setLoading] = useState(false);
 
+  const search = deferredQuery.trim().toLowerCase();
+  const hasQuery = query.trim().length > 0;
+
+  useEffect(() => {
+    if (!hasQuery) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, select, textarea, [contenteditable="true"], [role="dialog"], .modal')) return;
+      if (document.querySelector('.dialog-veil, .modal, .clip-veil, #veil.on')) return;
+      setQuery('');
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [hasQuery]);
+
   const entries = useMemo<CoverEntry[]>(() => {
-    const search = query.trim().toLowerCase();
     return clips
       .filter((group) => !search || group.name.toLowerCase().includes(search) || group.folder.toLowerCase().includes(search))
       .map((group) => {
         const parts = [
-          `${group.videos} video${group.videos === 1 ? '' : 's'}`,
-          group.images ? `${group.images} image${group.images === 1 ? '' : 's'}` : '',
+          plural(group.videos, 'video'),
+          group.images ? plural(group.images, 'image') : '',
           formatBytes(group.size),
         ].filter(Boolean);
         return {
@@ -47,9 +70,11 @@ export function ClipsView({ clips, scanning, scanStage, formatBytes, selection, 
           art: clipArt(group),
         };
       });
-  }, [clips, query, formatBytes]);
+  }, [clips, search, formatBytes]);
 
   const active = clips.find((group) => group.folder === modal) || null;
+  const selectedInView = useMemo(() => entries.filter((entry) => selection.has(entry.key)).length, [entries, selection]);
+  const totalSelected = useMemo(() => clips.filter((group) => selection.has(group.folder)).length, [clips, selection]);
 
   useEffect(() => {
     if (!modal) { setFiles([]); return undefined; }
@@ -65,7 +90,7 @@ export function ClipsView({ clips, scanning, scanStage, formatBytes, selection, 
   const rows = useMemo<DetailRow[]>(() => files.map((file) => ({
     key: file.path,
     title: file.name,
-    subtitle: `${file.isVideo ? 'Video' : 'Image'}${file.audioTracks.length ? ` · ${file.audioTracks.length} audio track${file.audioTracks.length === 1 ? '' : 's'}` : ''} · ${new Date(file.date).toLocaleString()}`,
+    subtitle: `${file.isVideo ? 'Video' : 'Image'}${file.audioTracks.length ? ` · ${plural(file.audioTracks.length, 'audio track')}` : ''} · ${new Date(file.date).toLocaleString()}`,
     size: formatBytes(file.size),
     onOpen: () => setPlayer(file),
   })), [files, formatBytes]);
@@ -87,22 +112,29 @@ export function ClipsView({ clips, scanning, scanStage, formatBytes, selection, 
     {!embedded && scanStage && <div className="scan-line" role="status"><span className="spinner" aria-hidden="true" />{scanStage}</div>}
 
     <div className="lib-tools">
-      <label className="field">
+      <div className="field">
         <svg className="field-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
-        <input value={query} aria-label="Search clips" placeholder="Search clips" onChange={(event) => setQuery(event.target.value)} />
-      </label>
+        <input value={query} data-search-input="clips" aria-label="Search clips" placeholder="Search clips"
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => { if (event.key === 'Escape' && query) { event.preventDefault(); setQuery(''); } }} />
+        {query && <SearchClear onClick={() => setQuery('')} />}
+      </div>
       <button type="button" className="button secondary" onClick={() => onToggleMany(entries.map((entry) => entry.key), true)} disabled={entries.length === 0}>Select all shown</button>
-      <button type="button" className="button secondary ghost" onClick={() => onToggleMany(entries.map((entry) => entry.key), false)} disabled={!entries.some((entry) => selection.has(entry.key))}>Clear</button>
+      <button type="button" className="button secondary ghost" onClick={() => onToggleMany(entries.map((entry) => entry.key), false)} disabled={selectedInView === 0}>{hasQuery ? 'Clear shown' : 'Clear'}</button>
+      {hasQuery && totalSelected > selectedInView && <button type="button" className="button secondary ghost" onClick={() => onToggleMany(clips.map((group) => group.folder), false)}>Clear all selected</button>}
+      {hasQuery && <span className="lib-result-count" role="status">{plural(entries.length, 'result')}</span>}
       <div className="sp" />
       <button type="button" className="button secondary" onClick={onAddFolder}>Add clip folder</button>
     </div>
 
     <CoverGrid entries={entries} selected={selection} onToggle={onToggle} onToggleMany={onToggleMany} onOpen={setModal}
-      emptyTitle={scanning ? 'Scanning...' : query ? 'No matches' : 'Nothing here yet'}
-      emptyText={scanning ? 'This runs in the background. You can keep using Husk.' : query ? 'Try a different search.' : 'No clips found. NVIDIA recordings are normally in Videos\\<game name>. Use "Add clip folder" for OBS or Xbox Game Bar.'} />
+      emptyTitle={scanning ? 'Scanning…' : hasQuery ? 'No matches' : 'Nothing here yet'}
+      emptyText={scanning ? 'This runs in the background. You can keep using Husk.' : hasQuery ? 'Try a different search.' : 'No clips found. NVIDIA recordings are normally in Videos\\<game name>. Add a clip folder for OBS or Xbox Game Bar.'}
+      emptyActionLabel={scanning ? undefined : hasQuery ? 'Clear search' : 'Add clip folder'}
+      onEmptyAction={scanning ? undefined : hasQuery ? () => setQuery('') : onAddFolder} />
 
     <div className="library-foot">
-      <span>{clips.length} clip folder{clips.length === 1 ? '' : 's'} · {entries.filter((entry) => selection.has(entry.key)).length} selected</span>
+      <span>{plural(clips.length, 'clip folder')} · {hasQuery ? `${selectedInView} selected in view · ${totalSelected} selected` : `${totalSelected} selected`}</span>
     </div>
 
     {active && !player && <DetailsModal
@@ -111,7 +143,7 @@ export function ClipsView({ clips, scanning, scanStage, formatBytes, selection, 
       art={clipArt(active)}
       info={[
         { label: 'Folder', value: active.folder, onOpen: () => onOpenPath(active.folder) },
-        { label: 'Contents', value: `${active.videos} video(s), ${active.images} image(s)` },
+        { label: 'Contents', value: `${plural(active.videos, 'video')}, ${plural(active.images, 'image')}` },
         { label: 'Size', value: formatBytes(active.size) },
       ]}
       rowsHeading={loading ? 'Reading folder…' : 'Files in this folder'}

@@ -12,6 +12,7 @@ function findIscc() {
     process.env.ISCC,
     'C:\\Program Files (x86)\\Inno Setup 6\\ISCC.exe',
     'C:\\Program Files\\Inno Setup 6\\ISCC.exe',
+    'C:\\Program Files\\Inno Setup 7\\ISCC.exe',
     process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'Inno Setup 7', 'ISCC.exe') : '',
   ];
   for (const candidate of candidates) {
@@ -21,9 +22,9 @@ function findIscc() {
     const result = require('node:child_process').spawnSync('iscc', [], { stdio: 'ignore' });
     if (result.status === 0) return 'iscc';
   } catch {
-    throw new Error('iscc.exe not found. Install Inno Setup 6.');
+    throw new Error('iscc.exe not found. Install Inno Setup 6 or 7.');
   }
-  throw new Error('iscc.exe not found. Install Inno Setup 6.');
+  throw new Error('iscc.exe not found. Install Inno Setup 6 or 7.');
 }
 
 async function main() {
@@ -50,7 +51,16 @@ async function main() {
 
   const version = require(path.join(project, 'package.json')).version;
   const iscc = findIscc();
-  await execFileSync(iscc, [path.join(project, 'installer', 'Husk.iss'), '/DAppVersion=' + version], {
+  const isccArgs = [path.join(project, 'installer', 'Husk.iss'), '/DAppVersion=' + version];
+  const signToolName = String(process.env.HUSK_SIGNTOOL_NAME || '').trim();
+  const signToolCommand = String(process.env.HUSK_SIGNTOOL_COMMAND || '').trim();
+  if (signToolName && signToolCommand) {
+    isccArgs.push(`/S${signToolName}=${signToolCommand}`, `/DSignToolName=${signToolName}`);
+    console.log(`Signing installer with Inno SignTool "${signToolName}".`);
+  } else {
+    console.log('No HUSK_SIGNTOOL_NAME/HUSK_SIGNTOOL_COMMAND set; building an unsigned installer.');
+  }
+  await execFileSync(iscc, isccArgs, {
     stdio: 'inherit',
   });
   console.log(`Installer written to ${path.join(releaseRoot, 'Husk-Setup.exe')}`);

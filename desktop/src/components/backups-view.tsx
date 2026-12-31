@@ -2,8 +2,11 @@
 
 import { BackupPanel } from '@/components/backup-panel';
 import { RestoreView } from '@/components/restore-view';
+import { handleTabListKeyDown } from '@/lib/use-tabs';
 
 export type BackupsTab = 'backup' | 'restore';
+
+const tabIds: readonly BackupsTab[] = ['backup', 'restore'];
 
 export function BackupsView({
   tab,
@@ -19,6 +22,7 @@ export function BackupsView({
   onSettingsChange,
   onOpenLibrary,
   onOpenRetention,
+  onOpenHome,
   onBackupFinished,
   backups,
   backupsLoaded,
@@ -39,6 +43,7 @@ export function BackupsView({
   onSettingsChange: (settings: HuskSettings) => void;
   onOpenLibrary: () => void;
   onOpenRetention: () => void;
+  onOpenHome?: () => void;
   onBackupFinished: (result: HuskBackupResult) => void;
   backups: HuskBackup[];
   backupsLoaded: boolean;
@@ -46,26 +51,26 @@ export function BackupsView({
   onRescanBackups: () => void | Promise<void>;
   onVersionsChanged: (root: string, versions: HuskBackupVersion[]) => void;
 }) {
+  const labels: Record<BackupsTab, string> = { backup: 'Back up', restore: 'Restore' };
   return <div className="backups-view">
     <div className="tabs backups-tabs" role="tablist" aria-label="Backup and restore">
-      <button
+      {tabIds.map((id) => <button
+        key={id}
         type="button"
         role="tab"
-        aria-selected={tab === 'backup'}
-        className={`tab ${tab === 'backup' ? 'on' : ''}`}
-        onClick={() => onTabChange('backup')}
-      >Back up</button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={tab === 'restore'}
-        className={`tab ${tab === 'restore' ? 'on' : ''}`}
-        onClick={() => onTabChange('restore')}
-      >Restore</button>
+        id={`backups-tab-${id}`}
+        data-tab-id={id}
+        aria-selected={tab === id}
+        aria-controls={`backups-panel-${id}`}
+        tabIndex={tab === id ? 0 : -1}
+        className={`tab ${tab === id ? 'on' : ''}`}
+        onClick={() => onTabChange(id)}
+        onKeyDown={(event) => handleTabListKeyDown(tabIds, tab, onTabChange, event)}
+      >{labels[id]}</button>)}
     </div>
 
-    <div hidden={tab !== 'backup'}>
-      <BackupPanel
+    <div role="tabpanel" id="backups-panel-backup" aria-labelledby="backups-tab-backup" tabIndex={0} hidden={tab !== 'backup'}>
+      {tab === 'backup' && <BackupPanel
         selectedGames={selectedGames}
         selectedEmulators={selectedEmulators}
         selectedRoms={selectedRoms}
@@ -77,11 +82,12 @@ export function BackupsView({
         onSettingsChange={onSettingsChange}
         onOpenLibrary={onOpenLibrary}
         onOpenRetention={onOpenRetention}
+        onOpenHome={onOpenHome}
         onBackupFinished={onBackupFinished}
-      />
+      />}
     </div>
-    <div hidden={tab !== 'restore'}>
-      <RestoreView
+    <div role="tabpanel" id="backups-panel-restore" aria-labelledby="backups-tab-restore" tabIndex={0} hidden={tab !== 'restore'}>
+      {tab === 'restore' && <RestoreView
         backups={backups}
         backupsLoaded={backupsLoaded}
         backupsBusy={backupsBusy}
@@ -90,7 +96,7 @@ export function BackupsView({
         settings={settings}
         formatBytes={formatBytes}
         onMessage={onMessage}
-      />
+      />}
     </div>
   </div>;
 }

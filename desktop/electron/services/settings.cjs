@@ -1,10 +1,14 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { defaultRetention, sanitizeRetention } = require('./retention.cjs');
+const { HUSK_THEMES, isHuskTheme, readSuiteTheme } = require('./suite-theme.cjs');
+
+const THEME_SOURCES = ['default', 'user', 'suite'];
 
 function defaultPreferences() {
   return {
     theme: 'dark',
+    themeSource: 'default',
     startupPage: 'home',
     lastPage: 'home',
     backupIncludeGame: true,
@@ -59,6 +63,8 @@ function normalizeSettings(parsed) {
   const sourcePrefs = source.preferences && typeof source.preferences === 'object' ? source.preferences : {};
   const startupPage = sourcePrefs.startupPage === 'remember' ? 'remember' : normalizePage(sourcePrefs.startupPage, defaults.preferences.startupPage);
   const lastPage = normalizePage(sourcePrefs.lastPage, defaults.preferences.lastPage);
+  const theme = isHuskTheme(sourcePrefs.theme) ? sourcePrefs.theme : defaults.preferences.theme;
+  const themeSource = THEME_SOURCES.includes(sourcePrefs.themeSource) ? sourcePrefs.themeSource : defaults.preferences.themeSource;
   return {
     ...defaults,
     ...source,
@@ -71,6 +77,8 @@ function normalizeSettings(parsed) {
     preferences: {
       ...defaults.preferences,
       ...sourcePrefs,
+      theme,
+      themeSource,
       startupPage,
       lastPage,
     },
@@ -124,20 +132,43 @@ function createSettingsStore(userData, appData) {
           try { legacyText = await fs.readFile(oldSettingsFile, 'utf8'); }
           catch { legacyText = await fs.readFile(legacyFile, 'utf8'); }
           const migrated = parseLegacy(legacyText);
+          // Existing users keep the look they already had; the suite installer
+          // only chooses the initial theme for a fresh profile.
+          migrated.preferences.themeSource = 'user';
           await this.save(migrated);
           return migrated;
-        } catch { return emptySettings(); }
+        } catch {
+          const fresh = emptySettings();
+          const suite = await readSuiteTheme(appData);
+          if (suite && isHuskTheme(suite.theme)) {
+            fresh.preferences.theme = suite.theme;
+            fresh.preferences.themeSource = 'suite';
+          }
+          return fresh;
+        }
       }
-      return normalizeSettings(parsed);
+      const settings = normalizeSettings(parsed);
+      const storedPrefs = parsed && parsed.preferences && typeof parsed.preferences === 'object' ? parsed.preferences : null;
+      if (storedPrefs && typeof storedPrefs.themeSource !== 'string') {
+        // Pre-theme settings belong to an existing user; never overwrite them
+        // with a suite theme selected later by the installer.
+        settings.preferences.themeSource = 'user';
+      }
+      if (settings.preferences.themeSource === 'suite') {
+        const suite = await readSuiteTheme(appData);
+        if (suite && isHuskTheme(suite.theme)) settings.preferences.theme = suite.theme;
+      }
+      return settings;
     },
     async save(settings) {
       await fs.mkdir(userData, { recursive: true });
+      const normalized = normalizeSettings(settings);
       const temp = file + '.tmp';
-      await fs.writeFile(temp, JSON.stringify(normalizeSettings(settings), null, 2), 'utf8');
+      await fs.writeFile(temp, JSON.stringify(normalized, null, 2), 'utf8');
       await fs.rename(temp, file);
-      return normalizeSettings(settings);
+      return normalized;
     },
   };
 }
 
-module.exports = { createSettingsStore, emptySettings, parseLegacy, normalizeSettings, defaultPreferences, defaultSchedule, defaultRetention };
+module.exports = { createSettingsStore, emptySettings, parseLegacy, normalizeSettings, defaultPreferences, defaultSchedule, defaultRetention, HUSK_THEMES };

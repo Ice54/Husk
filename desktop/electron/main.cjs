@@ -4,6 +4,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell, Menu } = require('electron');
 const { createSettingsStore } = require('./services/settings.cjs');
+const { isHuskTheme } = require('./services/suite-theme.cjs');
 const { listDrives } = require('./services/drives.cjs');
 const { findBackups, verifyBackup } = require('./services/backup-service.cjs');
 const { scanGames, scoreDriveSignature, scanVersion, findSteamRoot } = require('./services/scanner.cjs');
@@ -159,8 +160,15 @@ function sanitizePreferences(input, previous) {
   const startup = source.startupPage === 'remember'
     ? 'remember'
     : (normalizePage(source.startupPage) || (prev.startupPage === 'remember' ? 'remember' : (normalizePage(prev.startupPage) || 'home')));
+  const themeChosen = Object.prototype.hasOwnProperty.call(source, 'theme') && isHuskTheme(source.theme);
+  const previousTheme = isHuskTheme(prev.theme) ? prev.theme : 'dark';
+  const theme = themeChosen ? source.theme : previousTheme;
+  const themeSource = themeChosen
+    ? 'user'
+    : (['default', 'user', 'suite'].includes(prev.themeSource) ? prev.themeSource : 'default');
   return {
-    theme: 'dark',
+    theme,
+    themeSource,
     startupPage: startup,
     lastPage: normalizePage(source.lastPage) || normalizePage(prev.lastPage) || 'home',
     backupIncludeGame: bool('backupIncludeGame', true),
@@ -1282,6 +1290,7 @@ async function createWindow() {
     minHeight: 640,
     backgroundColor: '#141312',
     title: 'Husk',
+    icon: path.join(__dirname, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     frame: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),

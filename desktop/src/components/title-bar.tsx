@@ -23,8 +23,12 @@ export function WindowTitleBar({
     return () => { live = false; off(); };
   }, []);
 
+  function toggleMaximize() {
+    huskApi.toggleMaximizeWindow().then((state) => setMaximized(!!state.maximized)).catch(() => {});
+  }
+
   return <div className="titlebar">
-    <div className="titlebar-drag" />
+    <div className="titlebar-drag" title="Double-click to maximize or restore" onDoubleClick={(event) => { if (event.button === 0) toggleMaximize(); }} />
     <div className="titlebar-actions">
       <button
         type="button"
@@ -47,9 +51,7 @@ export function WindowTitleBar({
         className="titlebar-btn"
         aria-label={maximized ? 'Restore' : 'Maximize'}
         title={maximized ? 'Restore' : 'Maximize'}
-        onClick={() => {
-          huskApi.toggleMaximizeWindow().then((state) => setMaximized(!!state.maximized)).catch(() => {});
-        }}
+        onClick={toggleMaximize}
       >
         {maximized
           ? <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 3V1h7v7H9M1 4h7v7H1z" fill="none" stroke="currentColor" strokeWidth="1.2" /></svg>

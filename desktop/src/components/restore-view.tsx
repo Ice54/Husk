@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { huskApi } from '@/lib/husk-api';
+import { plural } from '@/lib/plural';
 
 type RestorePreset = 'full' | 'saves' | 'game' | 'custom';
 
@@ -113,6 +114,7 @@ export function RestoreView({
   const [result, setResult] = useState<HuskRestoreResult | null>(null);
   const [lastPayload, setLastPayload] = useState<HuskRestoreRequest | null>(null);
   const [confirmPrompt, setConfirmPrompt] = useState<ConfirmPrompt | null>(null);
+  const reviewRef = useRef<HTMLElement | null>(null);
 
   const includePrimary = preset === 'full' || preset === 'game' || preset === 'custom';
   const includeData = preset === 'full' || preset === 'saves' || preset === 'custom';
@@ -445,8 +447,8 @@ export function RestoreView({
       const restored = await huskApi.startRestore(payload);
       setResult(restored);
       const summary = restored.cancelled
-        ? `Restore cancelled. ${restored.ok} item(s) completed.`
-        : `Restored ${restored.ok} item(s)${restored.problems.length ? `, ${restored.problems.length} with problems: ${restored.problems.join(', ')}` : ''}.`;
+        ? `Restore cancelled. ${plural(restored.ok, 'item')} completed.`
+        : `Restored ${plural(restored.ok, 'item')}${restored.problems.length ? `, ${restored.problems.length} with problems: ${restored.problems.join(', ')}` : ''}.`;
       onMessage([summary, ...restoreNotes(restored.notes)].join(' '), restored.problems.length || restored.cancelled ? 'error' : 'info');
     } catch (error) {
       onMessage(error instanceof Error ? error.message : 'Restore failed.', 'error');
@@ -463,8 +465,8 @@ export function RestoreView({
     if (plan.totals.blocked > 0) { onMessage('Resolve or deselect the blocked components before restoring.', 'error'); return; }
     if (confirmRestore) {
       const where = restoreCustom ? `into ${restoreCustomDir}` : 'to their original locations';
-      const prompt = `Restore ${plan.totals.components} component(s) from ${plan.totals.items} backup item(s) ${where}?`
-        + (plan.totals.conflicts ? ` ${plan.totals.conflicts} existing target(s) will be replaced or merged.` : '')
+      const prompt = `Restore ${plural(plan.totals.components, 'component')} from ${plural(plan.totals.items, 'backup item')} ${where}?`
+        + (plan.totals.conflicts ? ` ${plural(plan.totals.conflicts, 'existing target')} will be replaced or merged.` : '')
         + (safety ? ' Safety copies of replaced data will be made first.' : ' Safety copies are off.');
       const confirmed = await askConfirm({
         title: 'Start restore?',
@@ -505,7 +507,7 @@ export function RestoreView({
       const count = selections.reduce((sum, selection) => sum + (selection.components?.length || 0), 0);
       const confirmed = await askConfirm({
         title: 'Retry failed components?',
-        message: `Retry ${count} failed component(s)?`,
+        message: `Retry ${plural(count, 'failed component')}?`,
         confirmLabel: 'Retry',
       });
       if (!confirmed) return;
@@ -521,6 +523,24 @@ export function RestoreView({
   const previewItems = plan?.items || [];
   const percent = restoreProgress.totalBytes > 0 ? Math.min(100, (restoreProgress.restoredBytes / restoreProgress.totalBytes) * 100) : 0;
   const startDisabled = restoring || verifying || planLoading || selectedRoots.size === 0 || !plan || plan.totals.components === 0 || plan.totals.blocked > 0 || (restoreCustom && !restoreCustomDir);
+  const olderVersionCount = selectedRoots.size === 0 ? 0 : Array.from(selectedRoots).reduce((count, root) => {
+    const chosen = selectedVersionFor(root);
+    const version = versionsFor(root).find((entry) => entry.directory === chosen);
+    return count + (version && !version.latest ? 1 : 0);
+  }, 0);
+  const versionSummary = olderVersionCount === 0
+    ? 'current version'
+    : olderVersionCount === selectedRoots.size
+      ? plural(olderVersionCount, 'older version')
+      : `${plural(olderVersionCount, 'older version')} · others current`;
+
+  function jumpToReview() {
+    const node = reviewRef.current;
+    if (!node) return;
+    const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    node.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    node.focus({ preventScroll: true });
+  }
 
   return <div className="restore-view">
     <header className="page-header">
@@ -530,6 +550,17 @@ export function RestoreView({
         <p>Pick backup items, components, and versions, preview what will change, then restore.</p>
       </div>
     </header>
+
+    {selectedRoots.size > 0 && <div className="restore-jump card">
+      <div className="restore-jump-copy">
+        <strong>{plural(selectedRoots.size, 'backup item')} selected</strong>
+        <span aria-live="polite">
+          {planLoading ? 'Calculating components…' : plan ? plural(plan.totals.components, 'component') : 'Components pending'} · {versionSummary}
+          {plan && plan.totals.blocked > 0 ? ` · ${plural(plan.totals.blocked, 'blocked component')}` : ''}
+        </span>
+      </div>
+      <button type="button" className="button secondary small" onClick={jumpToReview}>Jump to Review &amp; restore</button>
+    </div>}
 
     <section className="restore-step card">
       <div className="step-head">
@@ -570,7 +601,7 @@ export function RestoreView({
                     <span>{backup.provider || 'Unknown source'}</span>
                     <span>{backup.date || 'No backup date'}</span>
                     <span>{formatBytes(backup.size)}</span>
-                    <span>{backup.contents || `${backup.folderCount} folder(s)`}</span>
+                    <span>{backup.contents || plural(backup.folderCount, 'folder')}</span>
                   </div>
                   <div className="backup-path" title={backup.directory}>{backup.directory}</div>
                   {checked && <div className={`backup-result ${checked.hasErrors ? 'bad' : 'good'}`}>
@@ -618,7 +649,7 @@ export function RestoreView({
         return <div key={root} className="restore-item">
           <div className="restore-item-head">
             <div><strong>{backup.name}</strong><span className="muted">{backup.kind} · {backup.provider || 'Unknown source'}</span></div>
-            <span className="muted">{components.filter((component) => componentSelected(root, component)).length} of {components.length} component(s) selected</span>
+            <span className="muted">{components.filter((component) => componentSelected(root, component)).length} of {plural(components.length, 'component')} selected</span>
           </div>
 
           <div className="version-timeline" aria-label={`Versions of ${backup.name}`}>
@@ -721,7 +752,7 @@ export function RestoreView({
       </div>
     </section>
 
-    <section className="restore-step card">
+    <section ref={reviewRef} tabIndex={-1} className="restore-step card review-step" aria-label="Review and restore">
       <div className="step-head">
         <span className="step-number">4</span>
         <div>
@@ -729,7 +760,7 @@ export function RestoreView({
           <p className="muted">Check the targets, conflicts, and safety copies before anything is written.</p>
         </div>
         <div className="step-actions">
-          <button type="button" className="button primary" onClick={() => void startRestore()} disabled={startDisabled}>{restoring ? 'Restoring…' : `Restore ${plan?.totals.components || ''} component(s)`.trim()}</button>
+          <button type="button" className="button primary" onClick={() => void startRestore()} disabled={startDisabled}>{restoring ? 'Restoring…' : plan?.totals.components ? `Restore ${plural(plan.totals.components, 'component')}` : 'Restore'}</button>
         </div>
       </div>
 
@@ -796,7 +827,7 @@ export function RestoreView({
         <div>
           <h2>{result.cancelled ? 'Restore cancelled' : result.problems.length ? 'Restore finished with problems' : 'Restore complete'}</h2>
           <p className="muted">
-            {result.totals ? `${result.totals.restoredComponents} of ${result.totals.components} component(s) restored across ${result.totals.items} item(s).` : `${result.ok} item(s) restored.`}
+            {result.totals ? `${result.totals.restoredComponents} of ${plural(result.totals.components, 'component')} restored across ${plural(result.totals.items, 'item')}.` : `${plural(result.ok, 'item')} restored.`}
             {result.restoredBytes ? ` ${formatBytes(result.restoredBytes)} copied.` : ''}
           </p>
         </div>
@@ -807,7 +838,7 @@ export function RestoreView({
       {result.problems.length > 0 && <div className="notice warn"><strong>Problems</strong><span>{result.problems.join(', ')}</span></div>}
       {restoreNotes(result.notes).map((note) => <p key={note} className="muted small-note">{note}</p>)}
       {result.safetyRoot && <p className="muted small-note">Safety copies: <span className="path-inline" title={result.safetyRoot}>{result.safetyRoot}</span></p>}
-      {result.deletedVersions && result.deletedVersions.length > 0 && <p className="muted small-note">Removed {result.deletedVersions.length} restored older backup version(s).</p>}
+      {result.deletedVersions && result.deletedVersions.length > 0 && <p className="muted small-note">Removed {plural(result.deletedVersions.length, 'restored older backup version')}.</p>}
       {result.cleanupProblems && result.cleanupProblems.length > 0 && <div className="notice warn"><strong>Cleanup problems</strong><span>{result.cleanupProblems.join(' ')}</span></div>}
       {result.items && result.items.length > 0 && <div className="result-items">
         {result.items.map((item) => <div key={item.root} className="result-item">

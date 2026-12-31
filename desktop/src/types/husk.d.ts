@@ -393,8 +393,12 @@ declare global {
 
   type HuskPage = 'home' | 'library' | 'backups' | 'activity' | 'settings';
 
+  type HuskTheme = 'dark' | 'obsidian' | 'alabaster';
+  type HuskThemeSource = 'default' | 'user' | 'suite';
+
   interface HuskPreferences {
-    theme: 'dark';
+    theme: HuskTheme;
+    themeSource?: HuskThemeSource;
     startupPage: HuskPage | 'remember';
     lastPage: HuskPage;
     backupIncludeGame: boolean;

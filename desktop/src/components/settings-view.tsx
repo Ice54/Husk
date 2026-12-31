@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ErrorReportDialog } from '@/components/error-report-dialog';
 import { huskApi } from '@/lib/husk-api';
+import { handleTabListKeyDown } from '@/lib/use-tabs';
 
 export type SettingsTab = 'preferences' | 'retention' | 'schedule' | 'library' | 'system' | 'about';
 
@@ -14,6 +15,9 @@ const tabs: Array<{ id: SettingsTab; label: string }> = [
   { id: 'system', label: 'System' },
   { id: 'about', label: 'About' },
 ];
+const tabIds: readonly SettingsTab[] = tabs.map((item) => item.id);
+type InlinePrefSection = 'appearance' | 'startup' | 'defaults';
+type InlineStatus = { state: 'saving' | 'saved' | 'error'; message: string };
 
 const pageOptions: Array<{ value: HuskPage | 'remember'; label: string }> = [
   { value: 'remember', label: 'Remember last page' },
@@ -97,6 +101,8 @@ export function SettingsView({
   const [tab, setTab] = useState<SettingsTab>('preferences');
   const [key, setKey] = useState(settings?.gridKey || '');
   const [status, setStatus] = useState('');
+  const [inlineStatus, setInlineStatus] = useState<Partial<Record<InlinePrefSection, InlineStatus>>>({});
+  const inlineTimers = useRef<Partial<Record<InlinePrefSection, number | null>>>({});
   const [busyPref, setBusyPref] = useState(false);
   const [retentionMode, setRetentionMode] = useState<'count' | 'all'>(settings?.retention.mode || 'count');
   const [retentionKeep, setRetentionKeep] = useState(settings?.retention.keep || 3);
@@ -123,6 +129,12 @@ export function SettingsView({
   const [adminError, setAdminError] = useState('');
 
   useEffect(() => { setKey(settings?.gridKey || ''); }, [settings?.gridKey]);
+  useEffect(() => () => {
+    for (const timer of Object.values(inlineTimers.current)) {
+      if (typeof timer === 'number') window.clearTimeout(timer);
+    }
+    inlineTimers.current = {};
+  }, []);
 
   useEffect(() => {
     if (!settings?.retention) return;
@@ -183,7 +195,7 @@ export function SettingsView({
       setRetentionMode(updated.retention.mode);
       setRetentionKeep(updated.retention.keep);
       setRetentionStatus(updated.retention.mode === 'all'
-        ? 'Saved. Husk will keep all versions from now on.'
+        ? 'Saved. Husk will keep all versions; this applies after the next successful backup.'
         : updated.retention.keep === 1
           ? 'Saved. Husk will keep only the latest version per item after the next successful backup.'
           : `Saved. Husk will keep the latest ${updated.retention.keep} versions per item after the next successful backup.`);
@@ -200,18 +212,49 @@ export function SettingsView({
     setRetentionStatus('');
   }
 
-  async function updatePrefs(patch: Partial<HuskPreferences>, message = 'Preferences saved.') {
+  async function updatePrefs(patch: Partial<HuskPreferences>, message = 'Preferences saved.', section?: InlinePrefSection) {
     setBusyPref(true);
-    setStatus('');
+    if (section) {
+      setInlineStatus((current) => ({ ...current, [section]: { state: 'saving', message: 'Saving…' } }));
+    } else {
+      setStatus('');
+    }
     try {
       const updated = await huskApi.updatePreferences(patch);
       onSettingsChange(updated);
-      setStatus(message);
+      if (section) {
+        setInlineStatus((current) => ({ ...current, [section]: { state: 'saved', message: 'Saved' } }));
+        const previous = inlineTimers.current[section];
+        if (typeof previous === 'number') window.clearTimeout(previous);
+        inlineTimers.current[section] = window.setTimeout(() => {
+          setInlineStatus((current) => {
+            if (current[section]?.state !== 'saved') return current;
+            const next = { ...current };
+            delete next[section];
+            return next;
+          });
+          inlineTimers.current[section] = null;
+        }, 3200);
+      } else {
+        setStatus(message);
+      }
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : 'Could not save preferences.');
+      const text = error instanceof Error ? error.message : 'Could not save preferences.';
+      if (section) setInlineStatus((current) => ({ ...current, [section]: { state: 'error', message: text } }));
+      else setStatus(text);
     } finally {
       setBusyPref(false);
     }
+  }
+
+  function inlineStatusView(section: InlinePrefSection) {
+    const value = inlineStatus[section];
+    return <span className={`settings-inline-status ${value?.state === 'error' ? 'error' : ''}`} role="status" aria-live="polite">{value?.message || ''}</span>;
+  }
+
+  function selectTab(next: SettingsTab) {
+    setTab(next);
+    setStatus('');
   }
 
   function patchSchedule(patch: Partial<HuskSchedule>) {
@@ -316,69 +359,82 @@ export function SettingsView({
         key={item.id}
         type="button"
         role="tab"
+        id={`settings-tab-${item.id}`}
+        data-tab-id={item.id}
         aria-selected={tab === item.id}
+        aria-controls={`settings-panel-${item.id}`}
+        tabIndex={tab === item.id ? 0 : -1}
         className={`tab ${tab === item.id ? 'on' : ''}`}
-        onClick={() => { setTab(item.id); setStatus(''); }}
+        onClick={() => selectTab(item.id)}
+        onKeyDown={(event) => handleTabListKeyDown(tabIds, tab, selectTab, event)}
       >{item.label}</button>)}
     </div>
 
+    <div role="tabpanel" id="settings-panel-preferences" aria-labelledby="settings-tab-preferences" tabIndex={0} hidden={tab !== 'preferences'}>
     {tab === 'preferences' && <div className="settings-stack">
       <div className="card settings-card">
-        <div className="section-head"><div><h2>Appearance</h2><p className="muted">Theme is stored locally. More themes can be added without changing the rest of the app.</p></div></div>
+        <div className="section-head"><div><h2>Appearance</h2><p className="muted">Choose a palette. PowerTools suite themes match Folio and Cull, and the all-tools installer can pre-select one on first run.</p></div>{inlineStatusView('appearance')}</div>
         <div className="setting-row">
-          <div><strong>Theme</strong><span className="muted">Choose how Husk looks.</span></div>
-          <select className="sel" value={prefs?.theme || 'dark'} onChange={(event) => void updatePrefs({ theme: event.target.value as HuskPreferences['theme'] })} disabled={busyPref}>
-            <option value="dark">Dark (default)</option>
+          <div>
+            <strong>Theme</strong>
+            <span className="muted">{prefs?.themeSource === 'suite' ? 'Set by the PowerTools installer. Choosing a theme here overrides it.' : 'Choose how Husk looks.'}</span>
+          </div>
+          <select className="sel" value={prefs?.theme || 'dark'} onChange={(event) => void updatePrefs({ theme: event.target.value as HuskPreferences['theme'] }, 'Preferences saved.', 'appearance')} disabled={busyPref}>
+            <option value="dark">Husk Amber (default)</option>
+            <option value="obsidian">PowerTools Obsidian (dark)</option>
+            <option value="alabaster">PowerTools Alabaster (light)</option>
           </select>
         </div>
       </div>
 
       <div className="card settings-card">
-        <div className="section-head"><div><h2>Startup & behavior</h2><p className="muted">Control what opens first and which confirmations appear.</p></div></div>
+        <div className="section-head"><div><h2>Startup &amp; behavior</h2><p className="muted">Control what opens first and which confirmations appear.</p></div>{inlineStatusView('startup')}</div>
         <div className="setting-row">
           <div><strong>Startup page</strong><span className="muted">Page shown when Husk opens.</span></div>
-          <select className="sel" value={prefs?.startupPage || 'home'} onChange={(event) => void updatePrefs({ startupPage: event.target.value as HuskPreferences['startupPage'] })} disabled={busyPref}>
+          <select className="sel" value={prefs?.startupPage || 'home'} onChange={(event) => void updatePrefs({ startupPage: event.target.value as HuskPreferences['startupPage'] }, 'Preferences saved.', 'startup')} disabled={busyPref}>
             {pageOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </div>
         <label className="setting-row check-setting">
-          <input type="checkbox" checked={prefs?.confirmRestore !== false} onChange={(event) => void updatePrefs({ confirmRestore: event.target.checked })} disabled={busyPref} />
+          <input type="checkbox" checked={prefs?.confirmRestore !== false} onChange={(event) => void updatePrefs({ confirmRestore: event.target.checked }, 'Preferences saved.', 'startup')} disabled={busyPref} />
           <span><strong>Ask before restoring</strong><small className="muted">Show a confirmation before replacing files on the Restore page.</small></span>
         </label>
         <label className="setting-row check-setting">
-          <input type="checkbox" checked={prefs?.autoCheckUpdates !== false} onChange={(event) => void updatePrefs({ autoCheckUpdates: event.target.checked })} disabled={busyPref} />
+          <input type="checkbox" checked={prefs?.autoCheckUpdates !== false} onChange={(event) => void updatePrefs({ autoCheckUpdates: event.target.checked }, 'Preferences saved.', 'startup')} disabled={busyPref} />
           <span><strong>Check for updates on launch</strong><small className="muted">Looks up the latest GitHub release and notifies you if a newer version exists.</small></span>
         </label>
       </div>
 
       <div className="card settings-card">
-        <div className="section-head"><div><h2>Backup & restore defaults</h2><p className="muted">Initial choices when you open the Backup and Restore pages.</p></div></div>
+        <div className="section-head"><div><h2>Backup &amp; restore defaults</h2><p className="muted">Initial choices when you open the Backup and Restore pages.</p></div>{inlineStatusView('defaults')}</div>
         <label className="setting-row check-setting">
-          <input type="checkbox" checked={prefs?.backupIncludeGame !== false} onChange={(event) => void updatePrefs({ backupIncludeGame: event.target.checked })} disabled={busyPref} />
+          <input type="checkbox" checked={prefs?.backupIncludeGame !== false} onChange={(event) => void updatePrefs({ backupIncludeGame: event.target.checked }, 'Preferences saved.', 'defaults')} disabled={busyPref} />
           <span><strong>Include game files by default</strong><small className="muted">Pre-tick game files in manual backups.</small></span>
         </label>
         <label className="setting-row check-setting">
-          <input type="checkbox" checked={prefs?.backupIncludeSaves !== false} onChange={(event) => void updatePrefs({ backupIncludeSaves: event.target.checked })} disabled={busyPref} />
+          <input type="checkbox" checked={prefs?.backupIncludeSaves !== false} onChange={(event) => void updatePrefs({ backupIncludeSaves: event.target.checked }, 'Preferences saved.', 'defaults')} disabled={busyPref} />
           <span><strong>Include save folders by default</strong><small className="muted">Pre-tick save data and emulator settings.</small></span>
         </label>
         <label className="setting-row check-setting">
-          <input type="checkbox" checked={prefs?.restoreSafety !== false} onChange={(event) => void updatePrefs({ restoreSafety: event.target.checked })} disabled={busyPref} />
+          <input type="checkbox" checked={prefs?.restoreSafety !== false} onChange={(event) => void updatePrefs({ restoreSafety: event.target.checked }, 'Preferences saved.', 'defaults')} disabled={busyPref} />
           <span><strong>Keep safety copies by default</strong><small className="muted">Copy replaced data to Documents\Husk Restore Safety before restoring.</small></span>
         </label>
         <label className="setting-row check-setting">
-          <input type="checkbox" checked={prefs?.backupDeepVerify === true} onChange={(event) => void updatePrefs({ backupDeepVerify: event.target.checked })} disabled={busyPref} />
+          <input type="checkbox" checked={prefs?.backupDeepVerify === true} onChange={(event) => void updatePrefs({ backupDeepVerify: event.target.checked }, 'Preferences saved.', 'defaults')} disabled={busyPref} />
           <span><strong>Deep verify new backups (SHA-256)</strong><small className="muted">Hash copied files so Verify can detect silent corruption. Slower; older backups without hashes fall back to size checks.</small></span>
         </label>
       </div>
-      {status && <div className="settings-status">{status}</div>}
+      {status && <div className="settings-status" role="status" aria-live="polite">{status}</div>}
     </div>}
+    </div>
 
+    <div role="tabpanel" id="settings-panel-retention" aria-labelledby="settings-tab-retention" tabIndex={0} hidden={tab !== 'retention'}>
     {tab === 'retention' && <div className="settings-stack">
       <div className="card settings-card">
         <div className="section-head">
           <div>
             <h2>Backup versions &amp; retention</h2>
-            <p className="muted">Husk keeps the latest copy of each item in its usual folder and stores older dated versions in a hidden <code>.husk-history</code> folder beside it. Choose how many versions to keep per item. The default is the latest 3, and you can raise it as high as you like.</p>
+            <p className="muted">Husk keeps the latest copy of each item in its usual folder and stores older dated versions in a hidden <code>.husk-history</code> folder beside it. Choose how many versions to keep per item. The default is the latest 3, and you can raise it as high as you like. Changes are saved with <strong>Save retention</strong> and apply after the next successful backup.</p>
           </div>
         </div>
         <div className="retention-current card inner-card">
@@ -395,7 +451,7 @@ export function SettingsView({
           </label>
           {retentionMode === 'count' && <div className="retention-count-row">
             <span className="muted">Versions to keep</span>
-            <button type="button" className="button secondary small" aria-label="Keep one fewer version" onClick={() => setRetentionKeep((value) => Math.max(1, value - 1))} disabled={retentionKeep <= 1}>−</button>
+            <button type="button" className="button secondary small" aria-label="Keep one fewer version" title="Keep one fewer version" onClick={() => setRetentionKeep((value) => Math.max(1, value - 1))} disabled={retentionKeep <= 1}>−</button>
             <input
               className="text-input narrow retention-number"
               type="number"
@@ -405,7 +461,7 @@ export function SettingsView({
               value={retentionKeep}
               onChange={(event) => setRetentionKeep(Math.min(100, Math.max(1, Math.round(Number(event.target.value) || 1))))}
             />
-            <button type="button" className="button secondary small" aria-label="Keep one more version" onClick={() => setRetentionKeep((value) => Math.min(100, value + 1))} disabled={retentionKeep >= 100}>+</button>
+            <button type="button" className="button secondary small" aria-label="Keep one more version" title="Keep one more version" onClick={() => setRetentionKeep((value) => Math.min(100, value + 1))} disabled={retentionKeep >= 100}>+</button>
             <div className="quick-chips">
               {[1, 3, 5, 10, 25, 50].map((value) => <button
                 key={value}
@@ -432,15 +488,17 @@ export function SettingsView({
         <div className="meta-list">
           <div className="meta-row"><span>When pruning runs</span><code>Only after a successful backup</code></div>
           <div className="meta-row"><span>Protected versions</span><code>Pinned versions and the current version are never deleted</code></div>
-          <div className="meta-row"><span>Changing this setting</span><code>Applies from the next successful backup; existing versions stay until then</code></div>
+          <div className="meta-row"><span>Changing this setting</span><code>Saved with Save retention; applies after the next successful backup, existing versions stay until then</code></div>
           <div className="meta-row"><span>Where older versions live</span><code>Item folder \ .husk-history \ &lt;version&gt;</code></div>
         </div>
       </div>
     </div>}
+    </div>
 
+    <div role="tabpanel" id="settings-panel-schedule" aria-labelledby="settings-tab-schedule" tabIndex={0} hidden={tab !== 'schedule'}>
     {tab === 'schedule' && <div className="settings-stack">
       <div className="card settings-card">
-        <div className="section-head"><div><h2>Automatic backups</h2><p className="muted">Scheduled backups create a dated version just like manual backups. Retention runs after each successful backup.</p></div></div>
+        <div className="section-head"><div><h2>Automatic backups</h2><p className="muted">Scheduled backups create a dated version just like manual backups. Retention runs after each successful backup. Schedule changes are saved with <strong>Save schedule</strong>.</p></div></div>
         {loadingSchedule && !scheduleDraft ? <p className="muted">Loading schedule…</p> : !scheduleDraft ? <p className="muted">Schedule not available yet.</p> : <>
           <label className="setting-row check-setting">
             <input type="checkbox" checked={scheduleDraft.enabled} onChange={(event) => patchSchedule({ enabled: event.target.checked })} />
@@ -512,7 +570,9 @@ export function SettingsView({
         {scheduleMessage && <div className="settings-status">{scheduleMessage}</div>}
       </div>}
     </div>}
+    </div>
 
+    <div role="tabpanel" id="settings-panel-library" aria-labelledby="settings-tab-library" tabIndex={0} hidden={tab !== 'library'}>
     {tab === 'library' && <div className="settings-stack">
       <div className="card settings-card">
         <div className="section-head"><div><h2>Cover art</h2><p className="muted">SteamGridDB key is optional. Without it Husk uses Steam and libretro art where available. The key is stored locally in your Husk settings.</p></div></div>
@@ -529,7 +589,9 @@ export function SettingsView({
         })}</div>
       </div>
     </div>}
+    </div>
 
+    <div role="tabpanel" id="settings-panel-system" aria-labelledby="settings-tab-system" tabIndex={0} hidden={tab !== 'system'}>
     {tab === 'system' && <div className="settings-stack">
       <div className="card settings-card">
         <div className="section-head"><div><h2>FFmpeg</h2><p className="muted">Used for clip trimming, frame export, and multi-track audio. Husk downloads it locally into your app data; clips and videos never leave your PC.</p></div></div>
@@ -580,7 +642,9 @@ export function SettingsView({
         </div>
       </div>
     </div>}
+    </div>
 
+    <div role="tabpanel" id="settings-panel-about" aria-labelledby="settings-tab-about" tabIndex={0} hidden={tab !== 'about'}>
     {tab === 'about' && <div className="settings-stack">
       <div className="card settings-card about-card">
         <div className="about-mark">H</div>
@@ -598,6 +662,7 @@ export function SettingsView({
         </div>
       </div>
     </div>}
+    </div>
     {reportOpen && <ErrorReportDialog
       onClose={() => setReportOpen(false)}
       onMessage={(message, kind) => {

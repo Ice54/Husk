@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { huskApi } from '@/lib/husk-api';
+import { plural, pluralWord } from '@/lib/plural';
 
 export function BackupPanel({
   selectedGames,
@@ -16,6 +17,7 @@ export function BackupPanel({
   onOpenLibrary,
   onOpenRetention,
   onBackupFinished,
+  onOpenHome,
 }: {
   selectedGames: HuskGame[];
   selectedEmulators: HuskEmulator[];
@@ -29,6 +31,7 @@ export function BackupPanel({
   onOpenLibrary: () => void;
   onOpenRetention: () => void;
   onBackupFinished: (result: HuskBackupResult) => void;
+  onOpenHome?: () => void;
 }) {
   const [includeGame, setIncludeGame] = useState(true);
   const [includeSaves, setIncludeSaves] = useState(true);
@@ -66,6 +69,9 @@ export function BackupPanel({
   }), []);
 
   const selectedTotal = selectedGames.length + selectedEmulators.length + selectedRoms.length + selectedClips.length;
+  const missingSelection = selectedTotal === 0;
+  const missingDestination = !destination;
+  const startDisabled = backingUp || missingSelection || missingDestination;
   const retention = settings?.retention || { mode: 'count', keep: 3 };
   const retentionLabel = retention.mode === 'all'
     ? 'Keeping all versions'
@@ -126,19 +132,33 @@ export function BackupPanel({
         <h1>Back up</h1>
         <p>Copy selected games, emulators, ROMs, and clips into the Husk folder on your destination.</p>
       </div>
-      <button type="button" className="button primary" onClick={() => void startBackup()} disabled={backingUp || selectedTotal === 0 || !destination}>
+      <button type="button" className="button primary" onClick={() => void startBackup()} disabled={startDisabled}
+        aria-describedby={!backingUp && (missingSelection || missingDestination) ? 'backup-disabled-help' : undefined}>
         {backingUp ? 'Backing up…' : `Back up ${selectedTotal || ''}`.trim()}
       </button>
     </header>
 
-    {!destination && <div className="notice warn"><strong>Destination required</strong><span>Choose a destination folder on Home before starting a backup.</span></div>}
+    {!backingUp && (missingSelection || missingDestination) && <div className="notice warn" id="backup-disabled-help" role="status">
+      <strong>Back up needs a little setup</strong>
+      <span>
+        {missingSelection && missingDestination
+          ? 'Select something to back up in Library, and choose a backup destination on Home.'
+          : missingSelection
+            ? 'Select at least one game, emulator, ROM, or clip folder in Library.'
+            : 'Choose a backup destination folder on Home before starting a backup.'}
+      </span>
+      <span className="notice-actions">
+        {missingSelection && <button type="button" className="lnk" onClick={onOpenLibrary}>Choose in Library</button>}
+        {missingDestination && onOpenHome && <button type="button" className="lnk" onClick={onOpenHome}>Choose destination on Home</button>}
+      </span>
+    </div>}
 
     <section className="backup-summary-grid">
       <div className="card summary-action">
         <div>
-          <span>{selectedGames.length} game(s)</span>
-          <strong>{selectedEmulators.length} emulator(s)</strong>
-          <small>{selectedRoms.length} ROM(s) · {selectedClips.length} clip folder(s) selected</small>
+          <span>{plural(selectedGames.length, 'game')}</span>
+          <strong>{plural(selectedEmulators.length, 'emulator')}</strong>
+          <small>{plural(selectedRoms.length, 'ROM', 'ROMs')} · {plural(selectedClips.length, 'clip folder')} selected</small>
         </div>
         <button type="button" className="button secondary" onClick={onOpenLibrary}>Choose in Library</button>
       </div>
@@ -148,8 +168,8 @@ export function BackupPanel({
           <strong>{retentionLabel}</strong>
           <small>
             {retention.mode === 'all'
-              ? 'Every successful backup adds a dated version until you remove old ones.'
-              : 'Older unpinned versions are pruned only after a successful backup. The current version is never deleted.'}
+              ? 'Changes apply after the next successful backup. Every successful backup adds a dated version until you remove old ones.'
+              : 'Changes apply after the next successful backup; older unpinned versions are pruned only then. The current version is never deleted.'}
           </small>
         </div>
         <button type="button" className="button secondary" onClick={onOpenRetention}>Change retention</button>
@@ -166,16 +186,16 @@ export function BackupPanel({
     </div>
 
     <div className="card backup-selection">
-      <span><b>{selectedGames.length}</b> game(s)</span>
-      <span><b>{selectedEmulators.length}</b> emulator(s)</span>
-      <span><b>{selectedRoms.length}</b> ROM(s)</span>
-      <span><b>{selectedClips.length}</b> clip folder(s)</span>
+      <span><b>{selectedGames.length}</b> {pluralWord(selectedGames.length, 'game')}</span>
+      <span><b>{selectedEmulators.length}</b> {pluralWord(selectedEmulators.length, 'emulator')}</span>
+      <span><b>{selectedRoms.length}</b> {pluralWord(selectedRoms.length, 'ROM', 'ROMs')}</span>
+      <span><b>{selectedClips.length}</b> {pluralWord(selectedClips.length, 'clip folder')}</span>
       <small>Tick covers in Library (including the Clips tab) to change this selection.</small>
     </div>
 
     {backingUp && <div className="progress-panel card">
       <div className="meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)}><i style={{ width: `${percent}%` }} /></div>
-      <div className="progress-copy"><strong>{paused ? 'Paused' : (status || 'Working…')}</strong><span>{formatBytes(progress.copiedBytes)} of {formatBytes(progress.totalBytes)} · {progress.copiedFiles} files</span></div>
+      <div className="progress-copy"><strong>{paused ? 'Paused' : (status || 'Working…')}</strong><span>{formatBytes(progress.copiedBytes)} of {formatBytes(progress.totalBytes)} · {plural(progress.copiedFiles, 'file')}</span></div>
       <div className="actions">
         <button type="button" className="button secondary" onClick={() => { void huskApi.pauseBackup(!paused); }}>{paused ? 'Resume' : 'Pause'}</button>
         <button type="button" className="button secondary" onClick={() => { void huskApi.cancelBackup(); }}>Cancel</button>
@@ -183,9 +203,9 @@ export function BackupPanel({
     </div>}
 
     {lastResult && !backingUp && <div className={`card result-banner ${lastResult.problems.length ? 'warn' : 'good'}`}>
-      <strong>{lastResult.cancelled ? `Backup cancelled — ${lastResult.ok} item(s) completed` : `Backed up ${lastResult.ok} item(s)`}{lastResult.problems.length ? ` · ${lastResult.problems.length} problem(s)` : ''}</strong>
+      <strong>{lastResult.cancelled ? `Backup cancelled — ${plural(lastResult.ok, 'item')} completed` : `Backed up ${plural(lastResult.ok, 'item')}`}{lastResult.problems.length ? ` · ${plural(lastResult.problems.length, 'problem')}` : ''}</strong>
       <span>{lastResult.problems.length ? lastResult.problems.slice(0, 6).join(', ') : `Stored in ${lastResult.vault}`}</span>
-      <small>{formatBytes(lastResult.copiedBytes)} copied · {lastResult.copiedFiles} files{lastResult.skipped ? ` · ${lastResult.skipped} skipped` : ''}</small>
+      <small>{formatBytes(lastResult.copiedBytes)} copied · {plural(lastResult.copiedFiles, 'file')}{lastResult.skipped ? ` · ${lastResult.skipped} skipped` : ''}</small>
     </div>}
 
     {log.length > 0 && <pre className="backup-log" aria-label="Backup log">{log.slice(-14).join('\n')}</pre>}

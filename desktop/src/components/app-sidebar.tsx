@@ -49,6 +49,7 @@ export function AppSidebar({ page, onNavigate, job, onViewJob }: {
         type="button"
         className={`nav-item ${page === item.id ? 'active' : ''}`}
         aria-current={page === item.id ? 'page' : undefined}
+        title={item.label}
         onClick={() => onNavigate(item.id)}
       >
         <span className="nav-icon">{item.icon}</span>
@@ -62,7 +63,7 @@ export function AppSidebar({ page, onNavigate, job, onViewJob }: {
           <strong>{job.kind === 'backup' ? 'Backing up' : 'Restoring'}</strong>
           <small>{job.paused ? 'Paused' : 'In progress'}</small>
         </span>
-        <button type="button" className="job-link" onClick={() => { if (onViewJob) onViewJob(); else onNavigate('backups'); }}>View</button>
+        <button type="button" className="job-link" title="View running job" onClick={() => { if (onViewJob) onViewJob(); else onNavigate('backups'); }}>View</button>
       </> : <>
         <span className="status-dot" aria-hidden="true" />
         <span>Local only. Nothing uploaded.</span>

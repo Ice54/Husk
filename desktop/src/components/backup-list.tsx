@@ -1,3 +1,5 @@
+import { plural } from '@/lib/plural';
+
 export function BackupList({ backups, selected, verification, verifying, formatBytes, onToggle }: {
   backups: HuskBackup[];
   selected: Set<string>;
@@ -22,7 +24,7 @@ export function BackupList({ backups, selected, verification, verifying, formatB
             <span>{backup.provider || 'Unknown source'}</span>
             <span>{backup.date || 'No backup date'}</span>
             <span>{formatBytes(backup.size)}</span>
-            <span>{backup.contents || `${backup.folderCount} folder(s)`}</span>
+            <span>{backup.contents || plural(backup.folderCount, 'folder')}</span>
           </div>
           <div className="backup-path" title={backup.directory}>{backup.directory}</div>
           {result && <div className={`backup-result ${result.hasErrors ? 'bad' : 'good'}`}>{result.summary}</div>}
